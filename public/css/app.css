@@ -79,7 +79,10 @@
 }
 
 * { box-sizing: border-box; min-width: 0; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) { color-scheme: dark; --bg: #15181d; }
+}
 body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.55 var(--font); -webkit-font-smoothing: antialiased; overflow-x: clip; }
 h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
@@ -138,8 +141,19 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 .chip b { font-weight: 600; }
 .chip button { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 4px; color: var(--ink-3); }
 .chip button:hover { background: var(--line); color: var(--ink); }
-.view { transition: none; }
-.view.stale { opacity: .45; pointer-events: none; transition: opacity .15s .2s; } /* 200ms 内返回就不变淡，避免闪烁 */
+.site-placeholder { height: 49px; background: var(--sunken); border-radius: 8px; }
+.boot .top, .boot .filters, .main:has(.loading) > .app-footer { visibility: hidden; }
+.loading .cell { gap: 26px; padding-block: 26px; }
+.loading i { height: 14px; width: 72%; border-radius: 4px; background: var(--sunken); }
+.loading i:nth-child(odd) { width: 52%; }
+.loading i:first-child { width: 20%; height: 20px; margin-bottom: 12px; }
+/* 快请求不显示进度条。慢请求只占用窗口顶部，不改变报表布局和亮度。 */
+#app:has([aria-busy="true"])::before, #app:empty::before {
+  content: ""; position: fixed; inset: 0 0 auto; z-index: 65; height: 2px; pointer-events: none;
+  background: var(--focus); transform-origin: left; transform: scaleX(.35);
+  animation: loading-progress 5s .18s cubic-bezier(.15,.8,.25,1) both;
+}
+@keyframes loading-progress { from { transform: scaleX(0); } to { transform: scaleX(.94); } }
 .desc { color: var(--ink-2); font-size: 13.5px; margin: -6px 0 16px; }
 
 /* —— 按钮与表单 —— */
@@ -435,5 +449,8 @@ button.geo-tile:hover, button.geo-tile:focus-visible { outline: 2px solid var(--
   .search-in input { width: 100%; }
   td { white-space: nowrap; } td > code { display: block; width: max-content; max-width: 250px; white-space: normal; overflow-wrap: anywhere; }
 }
-@media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::after { animation: none !important; transition: none !important; }
+  #app:has([aria-busy="true"])::before, #app:empty::before { animation: loading-progress .18s step-end both; }
+}
 @media print { .side, .top .btn, .icon-btn { display: none !important; } .shell { display: block; } .cell { break-inside: avoid; } }

@@ -157,7 +157,12 @@ window.GI = window.GI || {};
   }
   const layers = [];
   /** 弹窗打开期间锁住背后的页面，并补上滚动条的宽度，避免内容左右跳动 */
-  function lock(on) { const r = document.documentElement, w = innerWidth - r.clientWidth; document.getElementById('app').inert = on; r.style.overflow = on ? 'hidden' : ''; document.body.style.paddingRight = on && w > 0 ? w + 'px' : ''; }
+  function lock(on) {
+    const r = document.documentElement, before = document.body.clientWidth;
+    document.getElementById('app').inert = on; r.style.overflow = on ? 'hidden' : '';
+    const delta = document.body.clientWidth - before;
+    document.body.style.paddingRight = on && delta > 0 ? delta + 'px' : '';
+  }
   function layer(cls, title, body, { onclose } = {}) {
     const back = document.activeElement;
     const close = () => { const i = layers.indexOf(close); if (i < 0) return; scrim.remove(); tip.hide(); layers.splice(i, 1); if (!layers.length) lock(false); back?.focus?.({ preventScroll: true }); onclose?.(); };

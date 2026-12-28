@@ -40,7 +40,7 @@
     }
   };
 
-  function geography(d, ranks) {
+  async function geography(d, ranks) {
     const domestic = d.countries.find(r => r.name === '中国')?.uv || 0;
     const rest = domestic - d.regions.reduce((a, r) => a + r.uv, 0);
     const cnNote = !d.geo.region ? '当前仅识别到国家/地区，可在系统设置中查看 IP 库状态'
@@ -73,29 +73,32 @@
       if (columns.lastChild === left) columns.append(ranking);
       else columns.lastChild.replaceWith(ranking);
     }
-    function select(i, province = '', keyboard = false) {
-      const id = ++request;
-      GI.tip.hide();
+    function heading(i, province = '') {
+      panel.removeAttribute('aria-busy');
       title.textContent = province || '访客分布';
       back.hidden = !province;
       panel.dataset.province = province;
       buttons.forEach((b, j) => { b.tabIndex = i === j ? 0 : -1; b.setAttribute('aria-selected', String(i === j)); });
       panel.setAttribute('aria-labelledby', buttons[i].id);
-      if (province) {
-        if (keyboard) back.focus({ preventScroll: true });
-        draw(empty('正在加载城市分布…'), cell(6, '城市访客排行', {}, empty('正在读取访客数据…')));
-        showCities(province, id);
-        return;
-      }
+    }
+    function select(i, province = '', keyboard = false) {
+      const id = ++request;
+      GI.tip.hide();
+      if (province) return showCities(province, id, keyboard);
+      heading(i);
       const national = () => C.placeGrid(d.regions, cnNote, (name, key) => select(0, name, key));
       draw(i ? C.worldMap(d.countries, missed ? `${F.int(missed)} 位访客未能定位到地图` : '') : national(),
         tabs(6, ranks, { title: '访客地域', limit: 11, initial: i ? '国家/地区' : ranks[0].k }));
     }
 
-    async function showCities(province, id) {
+    async function showCities(province, id, keyboard) {
+      // 更改日期后在离屏构建的新报表中恢复省份。直接点省份时保留原地图和排行。
+      const mounted = panel.isConnected;
+      const current = () => id === request && (!mounted || GI.isActive(panel));
+      panel.setAttribute('aria-busy', 'true');
       try {
         const data = await GI.api.get('r/audience?' + GI.query({ province }));
-        if (id !== request) return;
+        if (!current()) return;
         const notes = [];
         if (data.clipped) notes.push('仅统计仍保留明细的日期');
         if (data.unknown) notes.push(`${F.int(data.unknown)} 位访客未识别到城市`);
@@ -105,12 +108,14 @@
           { head: ['城市', '访客'], limit: 11, fmt: F.int, empty: '所选时间内暂无城市数据' });
         draw(map, cell(6, '城市访客排行', { right: count == null ? null : h('span', { class: 'muted num' }, F.int(count) + ' 位访客') }, list));
       } catch (e) {
-        if (id !== request || e.code === 401) return;
+        if (!current() || e.code === 401) return;
         const retry = h('button', { class: 'btn small', onclick: () => select(0, province) }, '重试');
         draw(empty('城市数据加载失败', e.message, retry), cell(6, '城市访客排行', {}, empty('暂时无法读取城市数据')));
       }
+      heading(0, province);
+      if (keyboard) back.focus({ preventScroll: true });
     }
-    select(sameSite && prev.getAttribute('aria-labelledby') === 'geo-tab-1' ? 1 : 0, sameSite ? prev.dataset.province : '');
+    await select(sameSite && prev.getAttribute('aria-labelledby') === 'geo-tab-1' ? 1 : 0, sameSite ? prev.dataset.province : '');
     return columns;
   }
 
@@ -121,10 +126,10 @@
       const [d] = await Promise.all([GI.api.get('r/audience?' + GI.query()), GI.atlas || import('./atlas.js').catch(() => null)]);
       return d;
     },
-    render(d) {
+    async render(d) {
       const R = (rows, dim) => ({ rows, dim, head: ['', '访客'] }), one = (t, rows, dim) => ({ k: t, t, ...R(rows.map(r => ({ ...r, visits: r.uv })), dim) });
       const countries = one('国家/地区', d.countries, 'country');
-      return h('div', geography(d, d.geo.region ? [one('国内省份', d.regions, 'region'), one('国内城市', d.cities, 'city'), countries, one('国外城市', d.abroad, 'city')] : [countries]),
+      return h('div', await geography(d, d.geo.region ? [one('国内省份', d.regions, 'region'), one('国内城市', d.cities, 'city'), countries, one('国外城市', d.abroad, 'city')] : [countries]),
       sheet(cell(4, '设备类型', {}, C.donut(d.devices.map((r, i) => ({ name: r.name, value: r.uv, color: ['var(--human)', 'var(--search)', 'var(--other)'][i] || 'var(--line-strong)' })), { size: 148 })),
         tabs(4, [one('浏览器', d.browsers, 'browser'), one('系统', d.os, 'os')], { title: '软件' }), tabs(4, [one('屏幕', d.screens), one('语言', d.langs, 'lang')], { title: '环境' })));
     }
@@ -173,7 +178,7 @@
     render(d) {
       const rows = [...d.rows], box = h('div'), cols = [{ k: 'ts', t: '时间', nosort: 1, cell: r => h('span', { class: 'num nowrap' }, F.dt(r.ts)) }, { k: 'place', t: '地域', nosort: 1, cell: r => h('span', { class: 'nowrap' }, r.place) }, { k: 'source', t: '来源', nosort: 1, cell: r => h('span', { class: 'key nowrap' }, h('i', { style: { background: GI.CHANNEL[r.channel]?.[1] } }), r.source || '直接访问') }, { k: 'entry', t: '落地页', cls: 'path', nosort: 1, cell: r => h('b', { title: r.entry }, r.title || r.entry) }, { k: 'env', t: '环境', nosort: 1, cell: r => h('span', { class: 'muted nowrap' }, `${r.browser} · ${r.os}`) }, { k: 'pv', t: '浏览', r: 1, nosort: 1 }, { k: 'eng', t: '阅读', r: 1, nosort: 1, f: F.dur }, { k: 'conv', t: '', nosort: 1, cell: r => h('span', { class: 'row', style: { gap: '4px' } }, r.conv ? tag('已转化', 'good') : null, r.fresh ? tag('新') : null) }];
       const detail = async r => { const b = h('div', h('p', { class: 'muted' }, '正在读取…')); GI.dialog(`${F.dt(r.ts)} 的访问`, b); try { const x = await GI.api.get(`r/visit?site=${GI.state.site.pid}&id=${r.id}`), v = x.visit, ev = x.timeline.filter(t => t.type === 'event').length; GI.fill(b, sheet(cell(5, '访问信息', { right: h('span', { class: 'row', style: { gap: '4px' } }, r.conv ? tag('已转化', 'good') : null, r.fresh ? tag('新') : null) }, h('dl', { class: 'kv' }, [['来源', v.source || '直接访问'], ['引荐地址', v.ref || '无'], ['地域', v.place], ['设备', `${v.device} · ${v.os} · ${v.browser}`], ['屏幕与语言', [v.screen, v.lang].filter(Boolean).join(' · ') || '未知'], ['停留', `${F.dur(v.dur)}，其中前台阅读 ${F.dur(v.eng)}`]].map(([k, t]) => [h('dt', k), h('dd', t)]))), cell(7, '浏览路径', { sub: `${x.timeline.length - ev} 次浏览${ev ? `，${ev} 个事件` : ''}` }, h('ul', { class: 'timeline' }, x.timeline.map(t => h('li', h('span', { class: 'faint num' }, F.time(t.ts)), h('i', { style: { background: t.type === 'event' ? 'var(--ai)' : HUMAN } }), h('div', h('div', { style: { 'overflow-wrap': 'anywhere' } }, t.type === 'event' ? `触发事件 ${t.name}` : t.title || t.path), t.type === 'event' ? (t.props ? h('div', { class: 'faint', style: { 'font-size': '12.5px' } }, t.props) : null) : t.title ? h('div', { class: 'faint', style: { 'font-size': '12.5px', 'overflow-wrap': 'anywhere' } }, t.path) : null), h('span', { class: 'faint nowrap' }, t.eng ? F.dur(t.eng) : ''))))))); } catch (e) { b.replaceChildren(empty('没有读取到这次访问', e.message)); } };
-      let next = d.next; const draw = () => { box.replaceChildren(table(cols, rows, { size: 1e4, onrow: detail, em: '所选时间内没有访问' })); if (next) box.append(h('div', { style: { 'padding-top': '36px', 'text-align': 'center' } }, h('button', { class: 'btn', onclick: async e => { e.currentTarget.disabled = true; const m = await GI.api.get('r/visits?' + GI.query({ before: next })); rows.push(...m.rows); next = m.next; draw(); } }, '加载更多'))); }; draw();
+      let next = d.next; const draw = () => { box.replaceChildren(table(cols, rows, { size: 1e4, onrow: detail, em: '所选时间内没有访问' })); if (next) box.append(h('div', { style: { 'padding-top': '36px', 'text-align': 'center' } }, h('button', { class: 'btn', onclick: async e => { e.currentTarget.disabled = true; const m = await GI.api.get('r/visits?' + GI.query({ before: next })); if (!GI.isActive(box)) return; rows.push(...m.rows); next = m.next; draw(); } }, '加载更多'))); }; draw();
       return h('div', d.clipped ? h('div', { class: 'note', style: { 'margin-bottom': '16px' } }, `明细保留最近 ${d.days} 天，更早的数据只保留汇总`) : null, sheet(cell(12, '每次访问', { sub: '不记录 IP 与姓名，点击一行查看浏览路径' }, box)));
     }
   };

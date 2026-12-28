@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+// 只记录外壳和报表节点，在请求未完成时检查用户正在看的那一页。
+function dashboard() {
+  const location = {}, document = { documentElement: { dataset: {} }, addEventListener() {} };
+  function h(tag, props, ...children) {
+    return {
+      tag, children, dataset: {}, classList: { contains: () => false, add() {}, remove() {} },
+      className: props?.class, textContent: typeof props === 'string' ? props : '',
+      setAttribute(k, v) { this[k] = v; }, removeAttribute(k) { delete this[k]; },
+      get isConnected() { return root.contains(this); },
+      replaceChildren(...next) { this.children = next; },
+      contains(node) { return this === node || this.children.some(c => c?.contains?.(node)); },
+      querySelectorAll() { return []; }, querySelector() { return null; }
+    };
+  }
+  const root = h('div');
+  document.getElementById = () => root;
+  const pages = Object.fromEntries(['overview','realtime','sources','pages','audience','goals','retention','visits',
+    'crawlers','crawled','referrals','hits','audit','install','settings'].map(title => [title, {
+    title, load: async () => title, render: value => h('article', value)
+  }]));
+  const GI = {
+    h, pages, icon: h, logo: h, sheet: (...rows) => h('div', {}, ...rows), empty: h,
+    keepFocus: (_, run) => run(), closePop() {}, closeLayers() {}, mock: async () => ({})
+  };
+  const env = {
+    window: { GI }, document, location, addEventListener() {}, URLSearchParams,
+    localStorage: { getItem() {} }, matchMedia: () => ({ addEventListener() {} }),
+    clearTimeout, clearInterval, setInterval() {}, scrollY: 0, scrollTo(x, y) { env.scrollY = y; }
+  };
+  vm.runInNewContext(fs.readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8'), env);
+  Object.assign(GI.state, { me: 'admin', sites: [{ pid: 'a' }, { pid: 'b' }] });
+  const go = (page, site = 'a') => { location.hash = '#/s/' + site + '/' + page; return GI.route(); };
+  const main = () => root.children[0].children[1];
+  return { GI, env, go, pages, view: () => main().children.find(el => el.className === 'view'), title: () => main().children[0].children[1].textContent };
+}
+
+test('切页保留标题、内容和滚动位置，只有最后一次请求能提交', async () => {
+  const { GI, go, pages, view, title, env } = dashboard();
+  await go('overview');
+  const old = view().children[0], first = Promise.withResolvers(), last = Promise.withResolvers();
+  assert.equal(old.textContent, 'overview');
+  env.scrollY = 320;
+  pages.sources.load = () => first.promise;
+  pages.pages.load = () => last.promise;
+  const slow = go('sources');
+  assert.ok(view().children[0] === old, '等待接口时不能清空原报表');
+  assert.equal(title(), 'overview');
+  assert.equal(env.scrollY, 320);
+  assert.equal(GI.isActive(old), false, '切页期间停止旧页的局部刷新');
+  const latest = go('pages');
+  first.resolve('过期结果'); await slow;
+  assert.ok(view().children[0] === old);
+  assert.equal(view().inert, true);
+  last.resolve('新结果'); await latest;
+  assert.equal(title(), 'pages');
+  assert.equal(view().children[0].textContent, '新结果');
+  assert.equal(GI.isActive(view().children[0]), true);
+  assert.equal(GI.isActive(old), false);
+  assert.equal(view().inert, false);
+  assert.equal(env.scrollY, 0);
+});
+
+test('切换站点和首次加载用占位，慢请求出错后能重试，刷新保持位置', async () => {
+  const { GI, go, pages, view, env } = dashboard();
+  const req = Promise.withResolvers();
+  pages.overview.load = () => req.promise;
+  const pending = go('overview');
+  assert.ok(view().children.length, '首次加载内容区应有占位');
+  req.resolve('站点 A'); await pending;
+  const old = view().children[0], next = Promise.withResolvers();
+  pages.overview.load = () => next.promise;
+  const swap = go('overview', 'b');
+  assert.ok(view().children.length && view().children[0] !== old);
+  next.reject(new Error('网络异常')); await swap;
+  assert.equal(view().inert, false);
+  assert.equal(view().children[0].tag, 'div');
+  pages.overview.load = async () => '站点 B';
+  await GI.reload();
+  assert.equal(view().children[0].textContent, '站点 B');
+  env.scrollY = 150;
+  await go('overview?r=7d', 'b');
+  assert.equal(env.scrollY, 150);
+});
+
+test('分享链接快速切换，晚返回的旧站点信息不能覆盖新请求', async () => {
+  const { GI, env, view } = dashboard();
+  const a = Promise.withResolvers(), b = Promise.withResolvers();
+  GI.mock = async (_, path) => path === 'share' ? (GI.state.share === 'a' ? a : b).promise : {};
+  const open = key => { env.location.hash = '#/share/' + key + '/overview'; return GI.route(); };
+  const first = open('a'), last = open('b');
+  b.resolve({ site: { pid: 'b' } }); await last;
+  const report = view().children[0];
+  a.resolve({ site: { pid: 'a' } }); await first;
+  assert.equal(GI.state.site.pid, 'b');
+  assert.ok(view().children[0] === report);
+});

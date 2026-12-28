@@ -10,7 +10,7 @@ const pack = (body, type) => { const b = Buffer.from(body); return { body: b, ty
 /** 去注释与缩进；不改动语句，避免引入压缩器 */
 const slim = s => s.replace(/^\s*\/\*[\s\S]*?\*\/\s*$/gm, '').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('//')).join('\n');
 export function bundle() {
-  const js = pack(JS.map(f => slim(read(f))).join('\n;') + '\nGI.start();', 'text/javascript; charset=utf-8'), css = pack(read('css/app.css').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, ''), 'text/css; charset=utf-8'), h = a => a.etag.slice(1, 11);
+  const js = pack(JS.map(f => slim(read(f))).join('\n;') + "\naddEventListener('DOMContentLoaded', GI.start);", 'text/javascript; charset=utf-8'), css = pack(read('css/app.css').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, ''), 'text/css; charset=utf-8'), h = a => a.etag.slice(1, 11);
   const files = new Map([[`app.${h(js)}.js`, js], [`app.${h(css)}.css`, css]]), [jn, cn] = [...files.keys()]; for (const f of files.values()) f.immutable = true; files.set('icon.svg', pack(ICON, 'image/svg+xml'));
   files.set('atlas.js', pack(read('js/atlas.js'), 'text/javascript; charset=utf-8'));
   files.set('', pack(home(jn, cn), 'text/html; charset=utf-8'));
@@ -38,6 +38,7 @@ function home(js, css) {
 #boot a { text-decoration: underline; text-underline-offset: 3px; }
 </style>
 <noscript><style>#boot { display: none; }</style></noscript>
+<script src="${js}"></script>
 </head>
 <body>
 <noscript>请启用 JavaScript 后查看统计后台。</noscript>
@@ -49,7 +50,6 @@ function home(js, css) {
 <a href="healthz" target="_blank" rel="noopener noreferrer">检查服务状态</a>（正常时显示 ok）
 </main>
 </div>
-<script src="${js}"></script>
 </body>
 </html>`;
 }

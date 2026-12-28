@@ -1,7 +1,7 @@
 /* GEOInflow Lite 外壳：路由、时间范围、筛选、登录与站点切换 */
 (() => {
   const GI = window.GI, { h, s, icon, logo, F, pop, closePop, keepFocus, toast } = GI;
-  const root = document.getElementById('app');
+  let root;
   GI.pages = GI.pages || {};
 
   /* —— 接口 —— */
@@ -60,7 +60,24 @@
     ['AI 流量', 'var(--ai)', [['crawlers', 'bot'], ['crawled', 'grid'], ['referrals', 'refer'], ['hits', 'list'], ['audit', 'shield']]],
     ['系统管理', 'var(--other)', [['install', 'plug'], ['settings', 'gear']]]
   ];
-  let cur = 'overview', view, side, filterBar, titleEl, tools, menuBtn, seq = 0, timer, liveTimer, liveEl;
+  let cur = 'overview', view, side, filterBar, titleEl, tools, menuBtn, seq = 0, timer, liveTimer;
+
+  const loading = GI.loading = () => h('div', { class: 'sheet loading', role: 'status', 'aria-label': '正在加载' },
+    h('div', { class: 'cell', 'aria-hidden': 'true' }, Array.from({ length: 6 }, () => h('i'))));
+  const brand = () => h('span', 'GEOInflow ', h('small', 'Lite'));
+  function main() {
+    titleEl = h('h1'); tools = h('div', { class: 'row wrap' }); filterBar = h('div', { class: 'filters', hidden: true }); view = h('div', { class: 'view' }, loading());
+    menuBtn = h('button', { class: 'icon-btn menu-btn', 'aria-label': '打开导航', 'aria-expanded': 'false', onclick: () => openNav(!side.classList.contains('open')) }, icon('menu'));
+    return h('main', { class: 'main' }, h('header', { class: 'top' }, menuBtn, titleEl, tools), filterBar, view, GI.footer());
+  }
+  function waitForSite(page) {
+    clearInterval(liveTimer); side = null;
+    root.replaceChildren(h('div', { class: 'shell boot' },
+      h('aside', { class: 'side', 'aria-hidden': 'true' }, h('div', { class: 'brand' }, logo(24), brand()), h('div', { class: 'site-placeholder' })),
+      main()));
+    // 沿用正式工具栏的换行高度，身份确认之前不显示控件和筛选值。
+    if (GI.pages[page]?.title) chrome(GI.pages[page]);
+  }
 
   function siteMenu(btn) {
     pop(btn, h('div', S.sites.map(x => h('a', { class: 'opt', href: url(cur === 'install' ? 'overview' : cur, { site: x.pid, filters: [] }), onclick: closePop }, h('span', h('span', { style: { display: 'block' } }, x.name), h('span', { class: 'faint', style: { 'font-size': '12px' } }, x.domain)), x.pid === S.site.pid ? icon('check') : null)), h('hr'), h('a', { class: 'opt', href: '#/sites', onclick: closePop }, '全部站点'), h('button', { class: 'opt', onclick: () => { closePop(); GI.addSite(); } }, icon('plus'), '添加站点')));
@@ -73,8 +90,9 @@
       h('a', { href: 'https://www.laoyao.cn', target: '_blank', rel: 'noopener noreferrer' }, '作者博客')));
 
   function shell() {
+    let liveEl;
     side = h('aside', { class: 'side', 'aria-label': '导航' },
-      h('a', { class: 'brand', href: S.share ? null : '#/sites' }, logo(24), h('span', 'GEOInflow ', h('small', 'Lite'))),
+      h('a', { class: 'brand', href: S.share ? null : '#/sites' }, logo(24), brand()),
       h('button', { class: 'site-pick', 'aria-haspopup': 'true', disabled: !!S.share, onclick: e => siteMenu(e.currentTarget) }, h('div', h('b', { class: 'ell' }, S.site.name), h('span', { class: 'ell' }, S.site.domain)), S.share ? null : icon('down', 14)),
       h('nav', { class: 'nav' }, NAV.map(([t, c, items]) => {
         const list = items.filter(([k]) => GI.can(k));
@@ -82,8 +100,7 @@
       })),
       h('div', { class: 'side-foot' }, h('button', { class: 'icon-btn', 'aria-label': '外观', title: '外观', onclick: e => pop(e.currentTarget, h('div', [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']].map(([k, n]) => h('button', { class: 'opt', onclick: () => { theme.set(k); closePop(); } }, n, theme.get() === k ? icon('check') : null)))) }, icon('sun')),
         S.share ? h('span', { class: 'faint', style: { 'font-size': '12.5px' } }, '只读分享') : h('button', { class: 'icon-btn', 'aria-label': '退出登录', title: '退出登录', onclick: async () => { await GI.api.post('logout'); S.me = null; location.hash = '#/login'; } }, icon('out'))));
-    titleEl = h('h1'); tools = h('div', { class: 'row wrap' }); filterBar = h('div', { class: 'filters', hidden: true }); view = h('div', { class: 'view' });
-    root.replaceChildren(h('div', { class: 'shell' }, side, h('main', { class: 'main' }, h('header', { class: 'top' }, menuBtn = h('button', { class: 'icon-btn menu-btn', 'aria-label': '打开导航', 'aria-expanded': 'false', onclick: () => openNav(!side.classList.contains('open')) }, icon('menu')), titleEl, tools), filterBar, view, GI.footer())));
+    root.replaceChildren(h('div', { class: 'shell' }, side, main()));
     clearInterval(liveTimer); const live = () => { if (!document.hidden && S.site && root.contains(liveEl)) GI.api.get('r/live?site=' + S.site.pid).then(d => { liveEl.textContent = d.active || ''; }).catch(() => {}); }; live(); liveTimer = setInterval(live, 20000);
   }
   function openNav(on) { if (side.classList.contains('open') === on) return; side.classList.toggle('open', on); menuBtn.setAttribute('aria-expanded', String(on)); if (on) (side.querySelector('[aria-current]') || side).focus(); else if (side.contains(document.activeElement)) menuBtn.focus(); }
@@ -108,47 +125,92 @@
     pop(btn, h('form', { style: { padding: '8px', display: 'grid', gap: '8px', width: '250px' }, onsubmit: e => { e.preventDefault(); add(); } }, h('span', { class: 'label' }, '添加筛选'), dim, op, val, dl, h('button', { class: 'btn primary small' }, '添加')), { align: 'right' });
   }
   const OPN = { is: '是', not: '不是', has: '包含' };
-  function chrome(p) {
+  function navigation() {
     for (const a of side.querySelectorAll('[data-k]')) { a.href = url(a.dataset.k); a.dataset.k === cur ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); }
-    openNav(false); titleEl.textContent = p.title; document.title = `${p.title} · ${S.site.name}`;
+    openNav(false);
+  }
+  function chrome(p) {
+    titleEl.textContent = p.title; document.title = side ? `${p.title} · ${S.site.name}` : 'GEOInflow Lite';
     keepFocus(tools, () => tools.replaceChildren(...[p.filters ? h('button', { class: 'btn', 'aria-haspopup': 'true', onclick: e => filterMenu(e.currentTarget) }, icon('filter', 15), '筛选') : null, p.range && p.cmp !== false ? h('button', { class: 'btn cmp-btn', 'aria-pressed': String(S.c), title: '与上一周期对比', onclick: () => GI.go(cur, { c: S.c ? '0' : '1' }) }, icon(S.c ? 'check' : 'repeat', 15), '对比上期') : null, p.range ? rangePicker() : null].filter(Boolean)));
     const chips = p.filters ? S.filters : [], idle = p.range && !p.filters && S.filters.length; filterBar.hidden = !chips.length && !idle;
     if (idle) filterBar.replaceChildren(h('span', { class: 'hint' }, '这一页不支持筛选，显示的是全部数据；筛选条件会保留，切换到其他页面后继续生效'), h('button', { class: 'btn small', onclick: () => GI.go(cur, { filters: [] }) }, '清除筛选'));
     else filterBar.replaceChildren(...chips.map(f => h('span', { class: 'chip' }, h('span', DIMS[f.dim], ' ', OPN[f.op] || '是', ' ', h('b', f.value || '（空）')), h('button', { 'aria-label': '移除筛选', onclick: () => GI.go(cur, { filters: S.filters.filter(x => x !== f) }) }, icon('x', 12)))), chips.length > 1 ? h('button', { class: 'btn small', onclick: () => GI.go(cur, { filters: [] }) }, '清除全部') : '');
   }
 
+  function busy(on) {
+    tools.inert = filterBar.inert = on;
+    view.inert = on && !!view.dataset.page;
+    if (on) view.setAttribute('aria-busy', 'true');
+    else view.removeAttribute('aria-busy');
+  }
+  // 切页期间旧节点仍在文档内，局部请求和轮询也要停止更新它们。
+  GI.isActive = el => el.isConnected && view.contains(el) && !view.inert;
   async function show(page, quiet) {
     const p = GI.pages[page]; if (!p) return GI.go('overview');
-    const changed = cur !== page; cur = page; GI.cur = page; const my = ++seq; clearTimeout(timer); if (!quiet) chrome(p);
-    if (changed && !quiet) { view.replaceChildren(); scrollTo(0, 0); } if (!quiet) view.classList.add('stale');
+    const my = ++seq, previous = view.dataset.page, focus = document.activeElement;
+    cur = GI.cur = page; clearTimeout(timer);
+    // 导航立即响应。保留上一次提交的整页，避免旧报表配上新标题或新日期。
+    if (!quiet) { navigation(); if (!previous) chrome(p); busy(true); }
+    let d, node;
     try {
-      const d = p.load ? await p.load() : null; if (my !== seq) return;
-      const node = await p.render(d); if (my !== seq) return; const cb = d?.noPrev && tools.querySelector('.cmp-btn'); if (cb) { cb.replaceChildren(icon('info', 15), { all: '上期数据不完整', H: '访客上期不完整', B: 'AI 上期不完整' }[d.noPrev]); cb.title = '上一周期里有一部分早于开始统计的日期，对比会夸大涨幅，所以没有显示'; }
-      const y = scrollY; keepFocus(view, () => view.replaceChildren(node)); if (quiet) scrollTo(0, y);
-    } catch (e) { if (my !== seq || e.code === 401) return; if (quiet) { console.warn(e); } else view.replaceChildren(GI.sheet(h('div', { class: 'cell' }, GI.empty('这一页没有加载出来', e.message, h('button', { class: 'btn', onclick: () => show(page) }, '重试'))))); }
-    finally { if (my === seq) { view.classList.remove('stale'); if (p.poll) timer = setTimeout(function tick() { if (document.hidden) timer = setTimeout(tick, 2000); else show(page, true); }, p.poll); } }
+      d = p.load ? await p.load() : null; if (my !== seq) return;
+      node = await p.render(d);
+    } catch (e) {
+      if (my !== seq || e.code === 401) return;
+      if (quiet) { console.warn(e); return; }
+      node = GI.sheet(h('div', { class: 'cell' }, GI.empty('这一页没有加载出来', e.message, h('button', { class: 'btn', onclick: () => show(page) }, '重试'))));
+    } finally {
+      if (my === seq) {
+        if (!quiet) busy(false);
+        if (p.poll) timer = setTimeout(function tick() { if (document.hidden) timer = setTimeout(tick, 2000); else show(page, true); }, p.poll);
+      }
+    }
+    if (my !== seq) return;
+    const y = scrollY;
+    if (!quiet && previous) {
+      if (previous === page && document.activeElement === document.body) focus?.focus({ preventScroll: true });
+      chrome(p);
+    }
+    const cb = d?.noPrev && tools.querySelector('.cmp-btn');
+    if (cb) { cb.replaceChildren(icon('info', 15), { all: '上期数据不完整', H: '访客上期不完整', B: 'AI 上期不完整' }[d.noPrev]); cb.title = '上一周期里有一部分早于开始统计的日期，对比会夸大涨幅，所以没有显示'; }
+    view.dataset.page = page;
+    keepFocus(view, () => view.replaceChildren(node));
+    if (previous !== page) scrollTo(0, 0);
+    else if (quiet) scrollTo(0, y);
   }
-  GI.reload = quiet => show(cur, quiet);
+  GI.reload = quiet => side && root.contains(side) && show(cur, quiet);
 
   async function route() {
-    const seg = parse(); closePop(); GI.closeLayers();
+    root ??= document.getElementById('app');
+    const my = ++seq, seg = parse(); clearTimeout(timer); closePop(); GI.closeLayers();
     try {
       if (seg[0] === 'share') {
-        if (S.share !== seg[1] || !S.site) { S.share = seg[1]; const i = await GI.api.get('share'); S.sites = [i.site]; S.site = i.site; side = null; }
+        if (S.share !== seg[1] || !S.site) {
+          waitForSite(seg[2] || 'overview'); S.share = seg[1]; S.site = null;
+          const i = await GI.api.get('share'); if (my !== seq) return;
+          S.sites = [i.site]; S.site = i.site;
+        }
         if (!seg[2] || !GI.pages[seg[2]] || !GI.can(seg[2])) return location.replace(url('overview'));
-        if (!side || !root.contains(side)) { root.replaceChildren(); shell(); } return show(seg[2]);
+        if (!side || !root.contains(side)) shell(); return show(seg[2]);
       }
       if (S.share) { S.share = S.site = S.me = side = null; S.sites = []; } // 离开分享页后重新读取登录状态与站点列表
-      if (!S.share && !S.me) { const m = await GI.api.get('me'); if (m.setup) return GI.gate.setup(root, m); if (!m.user) { remember(); return GI.gate.login(root, m); } S.me = m.user; S.version = m.version; S.sites = await GI.api.get('sites'); }
+      if (!S.me) {
+        if (seg[0] === 's' && root) waitForSite(seg[2] || 'overview');
+        const m = await GI.api.get('me'); if (my !== seq) return;
+        if (m.setup) return GI.gate.setup(root, m);
+        if (!m.user) { remember(); return GI.gate.login(root, m); }
+        const sites = await GI.api.get('sites'); if (my !== seq) return;
+        S.me = m.user; S.version = m.version; S.sites = sites;
+      }
       if (seg[0] === 'login') return S.me ? (location.hash = '#/sites') : GI.gate.login(root, {});
       if (seg[0] === 's') {
         const site = S.sites.find(x => x.pid === seg[1]); if (!site) { location.hash = '#/sites'; return; }
         const swap = !S.site || S.site.pid !== site.pid || !side || !root.contains(side); S.site = site; if (swap) shell(); return show(seg[1] && seg[2] || 'overview');
       }
-      clearTimeout(timer); clearInterval(liveTimer); seq++; side = null;
+      clearInterval(liveTimer); side = null;
       if (S.sites.length === 1 && seg[0] !== 'sites') { S.site = S.sites[0]; location.replace(url('overview')); return; }
       document.title = '全部站点 · GEOInflow Lite'; GI.sitesPage(root);
-    } catch (e) { if (e.code === 401) return; if (S.share) { S.site = null; document.title = 'GEOInflow Lite'; } root.replaceChildren(h('div', { class: 'main' }, GI.empty(S.share ? '这个分享链接已失效' : '暂时连不上统计服务', e.message, h('button', { class: 'btn', onclick: route }, '重试')), GI.footer())); }
+    } catch (e) { if (my !== seq || e.code === 401) return; if (S.share) { S.site = null; document.title = 'GEOInflow Lite'; } root.replaceChildren(h('div', { class: 'main' }, GI.empty(S.share ? '这个分享链接已失效' : '暂时连不上统计服务', e.message, h('button', { class: 'btn', onclick: route }, '重试')), GI.footer())); }
   }
   GI.refreshSites = async () => { S.sites = await GI.api.get('sites'); if (S.site) S.site = S.sites.find(x => x.pid === S.site.pid) || S.site; if (S.site && side) { const p = side.querySelector('.site-pick'); p.querySelector('b').textContent = S.site.name; p.querySelector('span').textContent = S.site.domain; document.title = `${titleEl.textContent} · ${S.site.name}`; } };
   addEventListener('unhandledrejection', e => { const m = e.reason?.message; if (m && e.reason.code !== 401 && e.reason.code !== undefined) { e.preventDefault(); toast(m, true); } });
@@ -159,8 +221,9 @@
       boot.textContent = '统计后台样式加载失败';
       return;
     }
-    addEventListener('hashchange', route);
-    route();
+    // 前进、后退时也由 show 在提交新页面后处理滚动，避免浏览器先滚动旧页。
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    addEventListener('hashchange', route); route();
   };
   GI.route = route;
 })();
