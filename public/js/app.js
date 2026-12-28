@@ -19,8 +19,9 @@
   }
   GI.api = { get: p => call('GET', p), post: (p, b) => call('POST', p, b || {}), put: (p, b) => call('PUT', p, b || {}), del: p => call('DELETE', p), upload: (p, f) => call('POST', p, f, true), base };
 
-  /* —— 状态与路由：#/s/<站点>/<页面>?r=7d&c=1&f=维度~操作~值 —— */
-  const S = GI.state = { me: null, sites: [], site: null, share: null, r: '7d', from: '', to: '', c: true, filters: [], q: {} };
+  /* —— 状态与路由：#/s/<站点>/<页面>?r=today&c=1&f=维度~操作~值 —— */
+  const OVERVIEW_RANGE = GI.OVERVIEW_RANGE = 'today';
+  const S = GI.state = { me: null, sites: [], site: null, share: null, r: OVERVIEW_RANGE, from: '', to: '', c: true, filters: [], q: {} };
   const RANGES = [['today', '今天'], ['yesterday', '昨天'], ['7d', '最近 7 天'], ['30d', '最近 30 天'], ['90d', '最近 90 天'], ['12m', '最近 12 个月']];
   const DIMS = GI.DIMS = { page: '页面', entry: '落地页', channel: '渠道', source: '来源', country: '国家/地区', region: '省份/州', city: '城市', browser: '浏览器', os: '系统', device: '设备', lang: '语言', campaign: '广告活动', aiplat: 'AI 平台' };
   GI.can = page => !S.share || !['install', 'settings', 'visits', 'hits', 'audit'].includes(page);
@@ -28,7 +29,11 @@
   function parse() {
     const [p, qs] = location.hash.replace(/^#\/?/, '').split('?'), seg = p.split('/').filter(Boolean), q = new URLSearchParams(qs || '');
     S.q = Object.fromEntries(q);
-    if (q.has('r')) S.r = q.get('r'); if (q.get('from') || q.get('to')) { const ok = isDay(q.get('from')) && isDay(q.get('to')) && q.get('from') <= q.get('to'); S.from = ok ? q.get('from') : ''; S.to = ok ? q.get('to') : ''; } if (S.r === 'custom' ? !S.from : !RANGES.some(x => x[0] === S.r)) S.r = '7d';
+    const fallback = !seg[2] || seg[2] === 'overview' ? OVERVIEW_RANGE : '7d';
+    const r = q.get('r'), from = q.get('from'), to = q.get('to');
+    const custom = r === 'custom' && isDay(from) && isDay(to) && from <= to;
+    S.r = custom || RANGES.some(([key]) => key === r) ? r : fallback;
+    S.from = custom ? from : ''; S.to = custom ? to : '';
     if (q.has('c')) S.c = q.get('c') === '1';
     S.filters = q.getAll('f').map(x => { const [dim, op, ...v] = x.split('~'); const value = v.join('~'); return { dim, op, value: dim === 'region' && op !== 'has' ? GI.C.province(value) : value }; }).filter(f => DIMS[f.dim]);
     return seg;

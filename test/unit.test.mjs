@@ -22,6 +22,29 @@ test('时区：日界线、夏令时与半小时时区', () => {
   assert.equal(weekStart(20261223), 20261221); assert.equal(addDays(20261231, 1), 20270101);
 });
 
+test('总览默认查询今天，带时间范围的链接保留选择', async () => {
+  const location = { hash: '', replace(hash) { this.hash = hash; } }, site = { pid: 'demo' };
+  const GI = { closePop() {}, closeLayers() {}, mock: async () => ({}), gate: { login() {} } };
+  const document = { getElementById() {}, addEventListener() {}, documentElement: { dataset: {} } };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8'), {
+    window: { GI }, location, document, URLSearchParams, addEventListener() {},
+    matchMedia: () => ({ addEventListener() {} }), localStorage: { getItem() {} }, clearTimeout, clearInterval
+  });
+  GI.state.site = site;
+  const query = async hash => { location.hash = hash; await GI.route(); return new URLSearchParams(GI.query()); };
+  assert.equal((await query('#/s/demo/overview')).get('r'), 'today');
+  assert.equal((await query('#/s/demo/overview?r=7d')).get('r'), '7d');
+  const custom = await query('#/s/demo/overview?r=custom&from=2026-01-02&to=2026-01-06&c=0');
+  assert.deepEqual(Object.fromEntries(custom), { site: 'demo', r: 'custom', from: '2026-01-02', to: '2026-01-06', c: '0' });
+  assert.equal((await query('#/s/demo/overview?r=custom')).get('r'), 'today');
+  assert.equal((await query('#/s/demo/overview?r=yesterday')).get('r'), 'yesterday');
+  assert.equal((await query('#/s/demo/overview?c=1')).get('r'), 'today');
+  assert.equal((await query('#/s/demo/sources')).get('r'), '7d');
+  GI.state.me = 'admin'; GI.state.sites = [site]; location.hash = '#/';
+  await GI.route();
+  assert.equal(location.hash, '#/s/demo/overview?r=today&c=1');
+});
+
 test('路径归一：去参数、保留指定参数、畸形编码不报错', () => {
   assert.equal(normPath('/a//b/?x=1#h'), normPath('/a//b/')); assert.match(normPath('/p?id=9&utm_source=x', ['id']), /^\/p\?id=9$/);
   assert.doesNotThrow(() => normPath('/%E4%BD%A0%ZZ')); assert.equal(normPath('/%E4%BD%A0'), '/你'); assert.ok(normPath('/' + 'a'.repeat(9000)).length < 1100);
