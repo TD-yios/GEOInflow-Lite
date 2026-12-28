@@ -152,6 +152,12 @@ log_format gi_docs '$remote_addr - $remote_user [$time_local] "$request" $status
                    'gi_range="$sent_http_content_range" gi_dnt="$http_dnt" gi_gpc="$http_sec_gpc" gi_purpose="$http_sec_purpose"';
 ```
 
+带阅读器的网站可在上述日志末尾追加 ` gi_attachment="$attachment"`，用 Nginx 的 `map` 生成标记。JSON 日志使用顶层字段 `gi_attachment`。
+
+- `0` 排除阅读器自动加载、内嵌打印等子请求。可依据浏览器的请求模式、目标类型和站内阅读器来源判断，避免同一次阅读多记浏览量。
+- `1` 允许直接打开或主动下载的文档，以及响应类型匹配的 PPT、PPTX、XLS、XLSX 和 ZIP。成功状态、分段、去重和隐私规则同样生效。
+- 省略该字段时沿用 PDF、DOC、DOCX 的统计范围。
+
 JSON 日志可以使用 `sent_http_content_type`、`sent_http_content_range`、`http_dnt`、`http_sec_gpc`、`http_sec_purpose`。普通 combined 日志缺少响应类型时仅用于爬虫统计。启用前请检查日志字段，并用 `nginx -t` 验证配置。
 
 网站在 CDN 后面时，日志里要有真实访客 IP，否则所有爬虫都会显示为「疑似伪造」。Nginx 可以在日志格式末尾加上 `"$http_x_forwarded_for"`，再到「系统设置」里打开「网站使用了 CDN」。

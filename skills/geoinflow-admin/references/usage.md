@@ -50,7 +50,7 @@ geoinflow admin import --site demo --input shop.log.gz
 geoinflow admin log-stop --site demo --id 2
 ```
 
-- 站点用 create、update、delete、clear、verify、sitemap。update 支持域名、时区、分享、访客标识、DNT、CDN、保留参数、排除路径及日志真人统计。已埋点的站点保持 humanFromLog 关闭。日志提供响应类型时可设 documentsFromLog 为 true，补充 PDF 和 Word 访问。两个选项互斥。
+- 站点用 create、update、delete、clear、verify、sitemap。update 支持域名、时区、分享、访客标识、DNT、CDN、保留参数、排除路径及日志真人统计。已埋点的站点保持 humanFromLog 关闭。日志提供响应类型时可设 documentsFromLog 为 true，补充 PDF 和 Word 访问。日志字段 `gi_attachment` 为 0 时排除阅读器子请求，为 1 时还可统计 PPT、PPTX、XLS、XLSX、ZIP。两个统计选项互斥。
 - 目标用 goals、goal-add、goal-update、goal-delete，漏斗用 report goals、funnel-add、funnel-delete。修改目标后等重算完成。
 - 爬虫规则用 bots、bot-add、bot-delete。添加字段为 name、pattern、purpose。体检用 audit、audit-run。系统用 refresh 更新来源范围，restore 需要归档 name。
 - setup 从私有输入获取 code、password、name、domain、timezone。password 从私有输入获取 next，成功后同步当前配置的口令文件。token-new 写入新文件，token-delete 撤销令牌，revoke 指定会话 id。轮换前说明对其他设备的影响。

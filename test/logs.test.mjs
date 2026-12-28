@@ -64,6 +64,33 @@ test('批量上报：Cloudflare Worker 与程序接入', async t => {
   await a.c.raw('/b?k=gi_key_site1', { method: 'POST', body: { ts: now, path: '/op', status: 200, ua: UA.chrome, sig: '"https://chatgpt.com"' } }); assert.equal(count(a), 2); // 带签名头的 AI 代理使用普通浏览器标识
 });
 
+test('附件标记区分阅读器自动加载与主动访问，额外格式仅在明确标记时生效', async t => {
+  const a = await serve(t, { opt: { documentsFromLog: true, keepQuery: ['talk', 'type'] } });
+  const row = (path, mime, flag, st = 200, range = '-') =>
+    combined(now - 30000, { path, st, ua: UA.chrome }) + ` gi_type="${mime}" gi_range="${range}" gi_dnt="-" gi_gpc="-" gi_purpose="-"` +
+    (flag === undefined ? '' : ` gi_attachment="${flag}"`) + '\n';
+  const pdf = 'application/pdf', zip = 'application/zip', pptx = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  const source = '/api/download.php?talk=demo', download = source + '&type=pdf';
+  const lines = [
+    row('/reader-preview.pdf', pdf, 0), row('/print.pdf', pdf, 0, 206, 'bytes 0-99/1000'),
+    row('/direct.pdf', pdf, 1), row('/direct.pdf', pdf, 1, 206, 'bytes 0-99/1000'),
+    row('/ignored.zip', zip), row('/other.zip', zip, 0), row('/fake.pdf', 'text/html', 1),
+    row('/raw.zip', zip, 1), row('/denied.zip', zip, 1, 403), row('/later.zip', zip, 1, 206, 'bytes 100-199/1000'),
+    row('/private.zip', zip, 1).replace('gi_gpc="-"', 'gi_gpc="1"'),
+    row('/prefetch.pptx', pptx, 1).replace('gi_purpose="-"', 'gi_purpose="prefetch"'),
+    row('/sheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 1),
+    row(source, pptx, 1), row(download, pdf, 1), row('/unknown.pdf', 'application/octet-stream', 1)
+  ].join('');
+  const r = await a.c.raw('/log?k=gi_key_site1&n=files&i=9&o=0', { method: 'POST', body: lines });
+  assert.equal(Number(await r.text()), Buffer.byteLength(lines));
+  assert.equal((await a.c.send({ s: 'site1', t: 'v', i: 'r', u: 'https://shop.example/reader?talk=demo' })).headers.get('x-gi'), 'ok');
+  a.engine.flush();
+  const { pages } = await a.c.ok('r/pages?site=site1&r=7d');
+  assert.deepEqual(Object.fromEntries(pages.map(p => [p.path, p.pv])), {
+    '/reader?talk=demo': 1, '/direct.pdf': 1, '/raw.zip': 1, '/sheet.xlsx': 1, [source]: 1, [download]: 1
+  });
+});
+
 test('混合统计按响应类型识别短链，仅脚本统计 HTML，文档分段与日志重传去重', async t => {
   const a = await serve(t), api = 'sites/site1', agent = '/log?k=gi_key_site1&n=mixed&i=7&o=';
   const row = (i, path, mime, st = 200, range = '-', ua = UA.chrome) =>
@@ -105,6 +132,8 @@ test('混合统计接入 JSON 日志和批量请求，遵守排除路径和站�
   const a = await serve(t, { opt: { documentsFromLog: true, exclude: ['/private/*'] } });
   const data = { ts: now - 1000, ua: UA.iphone, ip: '203.0.113.9', status: 200, host: 'shop.example', path: '/word42', sent_http_content_type: 'application/pdf' };
   const input = [data,
+    { ...data, path: '/embedded', gi_attachment: 0 },
+    { ...data, path: '/invalid', gi_attachment: 'unknown' },
     { ...data, path: '/html2', sent_http_content_type: undefined, response: { headers: { 'Content-Type': ['text/html'] } }, contentType: 'application/pdf' },
     { ...data, path: '/denied', request: { headers: { 'Sec-GPC': ['1'] } } },
     { ...data, path: '/denied2', request: { headers: { DNT: '1' } } },
@@ -114,10 +143,11 @@ test('混合统计接入 JSON 日志和批量请求，遵守排除路径和站�
   await a.c.ok('sites/site1', 'PUT', { name: '重载配置' });
   const r = await a.c.raw('/b?k=gi_key_site1', { method: 'POST', body: [data,
     { ...data, sent_http_content_type: undefined, path: '/word43', response: { headers: { 'content-type': 'application/msword' } } },
+    { ...data, path: '/slides', sent_http_content_type: 'application/vnd.ms-powerpoint', gi_attachment: 1 },
     { ...data, path: '/word44', gpc: 1 }] });
   assert.ok(r.ok); a.engine.flush();
   const pages = (await a.c.ok('r/pages?site=site1&r=7d')).pages;
-  assert.deepEqual(Object.fromEntries(pages.map(x => [x.path, x.pv])), { '/word42': 1, '/word43': 1 });
+  assert.deepEqual(Object.fromEntries(pages.map(x => [x.path, x.pv])), { '/word42': 1, '/word43': 1, '/slides': 1 });
   await a.c.ok('sites/site1', 'PUT', { documentsFromLog: false });
   a.engine.recover();
   assert.equal(a.engine.lastSeen.has('t' + a.site.id), false);

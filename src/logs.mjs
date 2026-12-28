@@ -22,19 +22,29 @@ const pick = (o, ks) => { for (const k of ks) { let v = o; for (const p of k.spl
 function anyTime(v) { if (v == null) return NaN; if (typeof v === 'number' || /^\d+(\.\d+)?$/.test(v)) { const n = +v; return n > 1e17 ? n / 1e6 : n > 1e14 ? n / 1e3 : n > 1e11 ? n : n * 1000; } const m = /^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})$/.exec(v); return m ? Date.UTC(+m[3], MON[m[2]], +m[1], +m[4], +m[5], +m[6]) - (m[7] === '-' ? -1 : 1) * (+m[8] * 60 + +m[9]) * 6e4 : Date.parse(v); }
 
 // 只使用响应类型。请求头、文件扩展名和查询参数都不能证明返回了文档。
-const DOC_TAIL = /(?:^| )gi_type="([^"]*)" gi_range="([^"]*)" gi_dnt="([^"]*)" gi_gpc="([^"]*)" gi_purpose="([^"]*)" *$/;
+const DOC_TAIL = /(?:^| )gi_type="([^"]*)" gi_range="([^"]*)" gi_dnt="([^"]*)" gi_gpc="([^"]*)" gi_purpose="([^"]*)"(?: gi_attachment="([01])")? *$/;
 const DOC_TYPES = new Set(['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
+const ATTACHMENT_TYPES = new Set([
+  'application/zip', 'application/vnd.ms-powerpoint', 'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+]);
 export function documentFields(o) {
   return {
     contentType: pick(o, ['sent_http_content_type', 'response>headers>Content-Type', 'resp_headers>Content-Type', 'contentType']),
     range: pick(o, ['sent_http_content_range', 'response>headers>Content-Range', 'resp_headers>Content-Range', 'contentRange']),
     dnt: pick(o, ['http_dnt', 'request>headers>DNT', 'dnt']),
     gpc: pick(o, ['http_sec_gpc', 'request>headers>Sec-GPC', 'gpc']),
-    purpose: pick(o, ['http_sec_purpose', 'request>headers>Sec-Purpose', 'purpose'])
+    purpose: pick(o, ['http_sec_purpose', 'request>headers>Sec-Purpose', 'purpose']),
+    attachment: o.gi_attachment
   };
 }
 function isDocumentView(r, opt) {
-  if (typeof r.contentType !== 'string' || !DOC_TYPES.has(r.contentType.split(';', 1)[0].trim().toLowerCase())) return false;
+  // 缺省沿用文档统计。站点可标明 0 排除阅读器子请求，1 允许额外的原始附件类型。
+  const marked = r.attachment === '1' || r.attachment === 1;
+  if ((r.attachment !== undefined && !marked) || typeof r.contentType !== 'string') return false;
+  const type = r.contentType.split(';', 1)[0].trim().toLowerCase();
+  if (!DOC_TYPES.has(type) && !(marked && ATTACHMENT_TYPES.has(type))) return false;
   if (r.status !== 200 && !(r.status === 206 && /^bytes 0-\d+\/(?:\d+|\*)$/i.test(r.range))) return false;
   if (opt.dnt && (String(r.dnt) === '1' || String(r.gpc) === '1')) return false;
   if (/prefetch|prerender/i.test(r.purpose) || !r.ua) return false;
@@ -53,7 +63,7 @@ export class Parser {
     if (this.format !== 'combined') this.format = m[16] === undefined ? 'common' : m[1] ? 'vhost' : 'combined';
     const extra = m[17] || '', docs = DOC_TAIL.exec(extra), tail = docs ? extra.slice(0, docs.index) : extra;
     const xff = /"((?:\d{1,3}\.){3}\d{1,3}[^"]*|[0-9a-f:]{6,}[^"]*)"/i.exec(tail)?.[1] || '', rt = /(?:^|\s|=)(\d+\.\d{3})(?=\s|$)/.exec(tail)?.[1];
-    const fields = docs && { contentType: docs[1], range: docs[2], dnt: docs[3], gpc: docs[4], purpose: docs[5] };
+    const fields = docs && { contentType: docs[1], range: docs[2], dnt: docs[3], gpc: docs[4], purpose: docs[5], attachment: docs[6] };
     return { ...fields, host: m[1] && !cleanIp(m[1]) && m[1].includes('.') ? m[1] : '', ip: m[2], ts: clfTime(m), method: r.method, path: r.path, status: +m[13], bytes: m[14] === '-' ? 0 : +m[14], ref: m[15] && m[15] !== '-' ? unesc(m[15]) : '', ua: m[16] && m[16] !== '-' ? unesc(m[16]) : '', xff, ms: rt ? Math.round(rt * 1000) : null };
   }
   json(l) {
