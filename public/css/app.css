@@ -135,6 +135,8 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 .app-footer a:active { transform: scale(.96); }
 .top { position: sticky; top: 0; z-index: 20; background: var(--bg); display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 12px 0; flex-wrap: wrap; }
 .top h1 { font-size: 19px; font-weight: 650; letter-spacing: -.01em; margin-right: auto; }
+/* 为最长的上期提示预留七个字，加上图标、间距和按钮边距，避免数据返回后工具栏换行。 */
+.top .cmp-btn { min-width: calc(7em + 50px); }
 .menu-btn { display: none; }
 .filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 12px; align-items: center; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 5px 0 10px; border-radius: 6px; background: var(--sunken); font-size: 13px; }
@@ -440,6 +442,9 @@ button.geo-tile:hover, button.geo-tile:focus-visible { outline: 2px solid var(--
   .cell { padding: 16px; } .tw { margin: 0 -16px -16px; }
   th:first-child, td:first-child { padding-left: 16px; }
   .top h1 { font-size: 17px; }
+  .top .row { gap: 6px; }
+  .top .btn { padding-inline: 6px; gap: 4px; }
+  .top .cmp-btn { min-width: calc(7em + 33px); }
   .scrim { padding: 12px; }
   .dialog > header { padding: 12px 10px 10px 16px; } .dialog > header + * { padding: 16px; }
   .site-row { grid-template-columns: minmax(0, 1fr) auto auto; padding: 13px 16px; }
