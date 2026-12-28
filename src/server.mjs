@@ -15,7 +15,7 @@ import { discover, documentFields, feed } from './logs.mjs';
 import { parseRobots } from './robots.mjs';
 import { REPORTS } from './report.mjs';
 import { DEFAULT_OPT, splitDomains } from './site.mjs';
-import { LRU, Limiter, clip, token, validTz } from './util.mjs';
+import { LRU, Limiter, clip, normPath, token, validTz } from './util.mjs';
 
 const err = (status, m) => Object.assign(new Error(m), { status }), bad = m => err(400, m);
 const SHARED = new Set(['overview', 'page', 'sources', 'pages', 'audience', 'goals', 'retention', 'options', 'crawlers', 'bot', 'crawled', 'referrals']);
@@ -136,7 +136,26 @@ export class Server {
         if (b.documentsFromLog === true) o.humanFromLog = false;
         if (b.humanFromLog === true) o.documentsFromLog = false;
         if (Array.isArray(b.keepQuery)) { const l = [...new Set(b.keepQuery.map(x => clip(x, 40).trim()).filter(Boolean))], x = l.find(x => !/^[\w.[\]-]+$/.test(x)); if (x) throw bad(`「${x}」不是有效的参数名，只能包含字母、数字和 . _ - [ ]`); if (l.length > 20) throw bad('保留的网址参数最多 20 个'); o.keepQuery = l; } if (Array.isArray(b.exclude)) { const l = [...new Set(b.exclude.map(x => clip(x, 200).trim()).filter(Boolean))], x = l.find(x => !x.startsWith('/')); if (x) throw bad(`「${x}」需要以 / 开头`); if (l.length > 50) throw bad('不统计的路径最多 50 条'); o.exclude = l; } E.flush(); if (typeof b.share === 'boolean') S.run('UPDATE site SET share=? WHERE id=?', b.share ? s.share || token(18) : null, s.id); S.run('UPDATE site SET name=?,domain=?,timezone=?,opt=? WHERE id=?', v.name ?? s.name, v.domain ?? s.domain, v.timezone ?? s.tz, JSON.stringify(o), s.id); if (v.timezone && v.timezone !== s.tz) for (const k of [...E.seen.keys()]) if (Math.floor(k / 1e8) === s.id) E.seen.delete(k); E.loadSites(); E.bump(s.id); return out({ ok: true }); }
-      if (M === 'DELETE') { for (const r of this.logs.rows(s.id)) this.logs.remove(s.id, r.id); E.clear(s); S.tx(() => { for (const t of ['goal', 'funnel', 'source', 'robots', 'audit', 'sitemap', ...ROLLUPS]) S.run(`DELETE FROM ${t} WHERE site=?`, s.id); S.run('DELETE FROM site WHERE id=?', s.id); }); this.logs.forget(s.id); E.loadSites(); return out({ ok: true }); }
+      if (M === 'DELETE') { for (const r of this.logs.rows(s.id)) this.logs.remove(s.id, r.id); E.clear(s); S.tx(() => { for (const t of ['goal', 'funnel', 'source', 'robots', 'audit', 'sitemap', ...ROLLUPS]) S.run(`DELETE FROM ${t} WHERE site=?`, s.id); S.setKv('titles:' + s.pid, null); S.run('DELETE FROM site WHERE id=?', s.id); }); this.logs.forget(s.id); E.loadSites(); return out({ ok: true }); }
+    }
+    if (act === 'titles') {
+      const key = 'titles:' + s.pid;
+      if (!W) return out({ titles: S.kv(key, {}) });
+      if (M !== 'POST') throw err(405, '仅支持读取和更新标题');
+      const { titles } = await body();
+      if (!titles || typeof titles !== 'object' || Array.isArray(titles)) throw bad('请提供路径到标题的映射');
+      const next = S.kv(key, {});
+      for (const [path, title] of Object.entries(titles)) {
+        if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\') || normPath(path, s.opt.keepQuery) !== path) throw bad('请使用报表中的站内路径和已保留的参数');
+        if (title === null) { delete next[path]; continue; }
+        if (typeof title !== 'string' || !title.trim() || title.length > 200) throw bad('标题长度须为 1 到 200 个字符');
+        next[path] = title.trim().replace(/\s+/g, ' ');
+      }
+      const count = Object.keys(next).length;
+      if (count > 5000) throw bad('每个站点最多配置 5000 个标题');
+      S.setKv(key, count ? next : null);
+      E.bump(s.id);
+      return out({ ok: true, count });
     }
     if (act === 'install') { const base = this.cfg.publicUrl || '{{BASE}}', t = f => fs.readFileSync(path.join(ROOT, 'integrations', f), 'utf8').replaceAll('__BASE__', base).replaceAll('__KEY__', s.key).replaceAll('__BOTS__', () => E.catalog.filter); return out({ snippet: `<script defer src="${base}/t.js?s=${s.pid}"></script>`, scriptSize: tracker(s.opt).gz.length, tracker: { last: E.lastSeen.get('t' + s.id) || null }, logs: { last: E.lastSeen.get('l' + s.id) || null }, found: discover(s.domains), sources: this.logs.rows(s.id).filter(r => r.kind !== 'ended').map(r => ({ id: r.id, kind: r.kind, name: r.name, format: r.format, lines: r.lines, bad: r.bad, last: r.last, error: r.error })), agent: `curl -fsSL '${base}/agent.sh' | sh -s -- \\\n  --key ${s.key} --log /var/log/nginx/access.log`, worker: t('cloudflare-worker.js'), php: t('geoinflow.php'), site: s.pid, key: s.key }); }
     if (act === 'wordpress' && !W) { const b = this.cfg.publicUrl || (/^https?:\/\/[\w.:[\]/-]+$/.test(q.get('base') || '') ? q.get('base').replace(/\/+$/, '') : this.publicBase(req)), src = fs.readFileSync(path.join(ROOT, 'integrations/wordpress/geoinflow-lite.php'), 'utf8').replaceAll('__URL__', b).replaceAll('__SITE__', s.pid).replaceAll('__KEY__', s.key).replaceAll('__BOTS__', () => E.catalog.filter); return this.send(req, res, 200, zip('geoinflow-lite/geoinflow-lite.php', src), 'application/zip', { 'Content-Disposition': 'attachment; filename="geoinflow-lite.zip"', 'Content-Encoding': 'identity' }); }

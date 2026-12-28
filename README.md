@@ -162,6 +162,24 @@ JSON 日志可以使用 `sent_http_content_type`、`sent_http_content_range`、`
 
 网站在 CDN 后面时，日志里要有真实访客 IP，否则所有爬虫都会显示为「疑似伪造」。Nginx 可以在日志格式末尾加上 `"$http_x_forwarded_for"`，再到「系统设置」里打开「网站使用了 CDN」。
 
+### 为附件补充标题
+
+在「全部页面」和「抓取页面」中，网页脚本采集的标题优先。缺少标题时按站点和路径匹配资料目录，未匹配的常见附件显示去掉扩展名的文件名。标题下方保留完整网址。
+
+把路径和标题保存到 `titles.json`。路径使用报表中的站内路径，保留站点已配置的查询参数。共用下载接口的资料可以按参数分别命名。
+
+```json
+{"titles":{"/docs/guide.pdf":"使用指南","/download?doc=intro":"入门手册"}}
+```
+
+```sh
+node geoinflow.mjs admin titles --site SITE_ID
+node geoinflow.mjs admin titles-update --site SITE_ID --input titles.json
+node geoinflow.mjs admin titles-update --site SITE_ID --input titles.json --apply
+```
+
+每次仅更新传入的路径。把某个值设为 `null` 可移除对应标题。更新对历史报表和后续访问都生效，浏览量和抓取次数保持不变。
+
 ## 服务器要求
 
 | 日浏览量 | 建议 |

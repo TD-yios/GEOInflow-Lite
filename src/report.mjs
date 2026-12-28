@@ -37,7 +37,14 @@ export class Report {
     this.aiIn = `(${catalog.aiIds.join()})`; const m = listRaw(store.dir)[0]; this.hot = m ? monthStart(m) : now; this.notes = [];
   }
   S(i) { return this.s.str(i); }
-  title(p) { return this.s.get('SELECT t FROM title WHERE site=? AND path=?', this.site.id, p)?.t || ''; }
+  title(p) {
+    const tracked = this.s.get('SELECT t FROM title WHERE site=? AND path=?', this.site.id, p)?.t;
+    if (tracked) return tracked;
+    // 在读取报表时补齐标题，使历史记录也生效，保持统计路径和访问次数不变。
+    this.titles ??= this.s.kv('titles:' + this.site.pid, {});
+    const path = this.S(p);
+    return this.titles[path] || /\/([^/?]+)\.(?:pdf|docx?|pptx?|xlsx?|zip)$/i.exec(path.split('?')[0])?.[1] || '';
+  }
   fill(rows, R, k, get = r => r.v) { const a = Array(R.n).fill(0); for (const r of rows) { const i = R.unit === 'hour' ? r.h : R.ix(r.d); if (i >= 0 && i < R.n) a[i] += get(r) || 0; } if (R.cut != null) for (let i = R.cut + 1; i < R.n; i++) a[i] = null; return a; }
 
   /** 迷你趋势线去掉还没结束的一格 */

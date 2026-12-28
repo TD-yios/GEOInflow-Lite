@@ -161,3 +161,32 @@ test('文档日志的隐私请求头不会覆盖代理来源或耗时', () => {
   const original = parser.line(combined(now) + ' "203.0.113.5" 0.123' + tail);
   assert.equal(original.xff, '203.0.113.5'); assert.equal(original.ms, 123);
 });
+
+test('站点标题同时补齐历史页面和抓取记录，保留下载参数和流量', async t => {
+  const a = await serve(t, { opt: { documentsFromLog: true, keepQuery: ['talk', 'type'] } });
+  const endpoint = 'sites/site1/titles', path = '/api/download.php?talk=sample&type=pdf';
+  const pages = async (report, site = 'site1') => (await a.c.ok(`r/${report}?site=${site}&r=7d`)).pages;
+  const lines = [combined(now, { path, ua: UA.chrome }) + ' gi_type="application/pdf" gi_range="-" gi_dnt="-" gi_gpc="-" gi_purpose="-" gi_attachment="1"',
+    combined(now, { path }), combined(now, { path: '/archive/Sample%20Paper.pdf' })].join('\n') + '\n';
+  const r = await a.c.raw('/log?k=gi_key_site1&n=attachments&i=14&o=0', { method: 'POST', body: lines });
+  assert.equal(Number(await r.text()), Buffer.byteLength(lines));
+  a.engine.flush();
+  const before = await pages('pages'), bots = await pages('crawled');
+  assert.equal(before.find(x => x.path === path).pv, 1);
+  assert.equal(bots.find(x => x.path === path).hits, 1);
+  const titles = { [path]: '演讲者 · 专题资料', '/archive/Sample Paper.pdf': '文档的正式标题', '/future.zip': '新资料' };
+  assert.equal((await a.c.ok(endpoint, 'POST', { titles })).count, 3);
+  assert.deepEqual((await a.c.ok(endpoint)).titles, titles);
+  for (const [report, old] of [['pages', before], ['crawled', bots]]) {
+    const rows = await pages(report);
+    assert.deepEqual(rows, old.map(row => ({ ...row, title: titles[row.path] })));
+  }
+  const other = await a.c.ok('sites', 'POST', { name: '其他站', domain: 'other.example' });
+  assert.deepEqual((await a.c.ok(`sites/${other.pid}/titles`)).titles, {});
+  for (const bad of [{ [path]: '覆盖', '//else.example/path': '错误' }, { '/other': 1 }, { '/': ' ' }, { '/bad?token=abc': '忽略参数' }]) {
+    assert.equal((await a.c.api(endpoint, 'POST', { titles: bad })).status, 400);
+  }
+  assert.deepEqual((await a.c.ok(endpoint)).titles, titles);
+  await a.c.ok(endpoint, 'POST', { titles: { '/archive/Sample Paper.pdf': null } });
+  assert.equal((await pages('crawled')).find(row => row.path === '/archive/Sample Paper.pdf').title, 'Sample Paper');
+});

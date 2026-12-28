@@ -238,7 +238,7 @@ th.r button { flex-direction: row-reverse; }
 td.path { max-width: 420px; min-width: 180px; }
 td.path b { font-weight: 500; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.path span { font-size: 12.5px; color: var(--ink-3); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-td.page-url span, td.page-url b:only-child { white-space: normal; overflow-wrap: anywhere; }
+td.page-url span, td.page-url b { white-space: normal; overflow-wrap: anywhere; }
 .page-visit { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; white-space: nowrap; }
 .page-visit:active { transform: scale(.97); }
 .mini { height: 6px; border-radius: 3px; display: flex; gap: 2px; overflow: hidden; min-width: 90px; }

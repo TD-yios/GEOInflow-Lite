@@ -19,6 +19,12 @@ test('CLI 用真实管理员会话查询全部报表，预览变更并安全读�
   assert.equal((await admin('site')).name,'测试站');
   await admin(...update,'--apply');
   assert.equal((await admin('site')).name,'修改后的站点');
+  const titles = { '/docs/example.pdf': '资料标题' };
+  const patch = ['titles-update', '--site', 'site1', '--input', write('titles.json', JSON.stringify({ titles }))];
+  assert.equal((await admin(...patch)).preview, true);
+  assert.deepEqual((await admin('titles')).titles, {});
+  await admin(...patch, '--apply');
+  assert.deepEqual((await admin('titles')).titles, titles);
   await assert.rejects(admin('clear','--apply'),/--site/);
   await assert.rejects(admin('site','--site','../other'),/--site/);
   assert.equal((await admin('install')).key,undefined);

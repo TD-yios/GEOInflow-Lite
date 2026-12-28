@@ -10,6 +10,7 @@ const routes = {
   site: 'GET sites/:site', update: 'PUT sites/:site', delete: 'DELETE sites/:site',
   clear: 'POST sites/:site/clear', install: 'GET sites/:site/install', verify: 'POST sites/:site/verify',
   wordpress: 'GET sites/:site/wordpress', sitemap: 'POST sites/:site/sitemap',
+  titles: 'GET sites/:site/titles', 'titles-update': 'POST sites/:site/titles',
   'log-add': 'POST sites/:site/logs', 'log-stop': 'DELETE sites/:site/logs/:id', import: 'POST sites/:site/import',
   goals: 'GET sites/:site/goals', 'goal-add': 'POST sites/:site/goals',
   'goal-update': 'PUT sites/:site/goals/:id', 'goal-delete': 'DELETE sites/:site/goals/:id',
