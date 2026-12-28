@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { Parser } from '../src/logs.mjs';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { UA, assert, combined, serve, sleep, start, tmp, until } from './helper.mjs';
@@ -61,4 +62,72 @@ test('Worker 代码：目录里的每个 AI 标识都会上报，普通访客不
 test('批量上报：Cloudflare Worker 与程序接入', async t => {
   const a = await serve(t), r = await a.c.raw('/b?k=gi_key_site1&n=worker', { method: 'POST', body: [{ ts: now, host: 'shop.example', ip: '203.0.113.9', method: 'GET', path: '/w', status: 200, ua: UA.gpt }, { path: '', status: 0 }, 'x'] }); assert.ok(r.ok); assert.equal(count(a), 1);
   await a.c.raw('/b?k=gi_key_site1', { method: 'POST', body: { ts: now, path: '/op', status: 200, ua: UA.chrome, sig: '"https://chatgpt.com"' } }); assert.equal(count(a), 2); // 带签名头的 AI 代理使用普通浏览器标识
+});
+
+test('混合统计按响应类型识别短链，仅脚本统计 HTML，文档分段与日志重传去重', async t => {
+  const a = await serve(t), api = 'sites/site1', agent = '/log?k=gi_key_site1&n=mixed&i=7&o=';
+  const row = (i, path, mime, st = 200, range = '-', ua = UA.chrome) =>
+    combined(now - 60000 + i * 1000, { path, st, ua }) + ` gi_type="${mime}" gi_range="${range}" gi_dnt="-" gi_gpc="-" gi_purpose="-"\n`;
+  const push = async (body, off = 0) => Number(await (await a.c.raw(agent + off, { method: 'POST', body })).text());
+  const off = await push(row(0, '/before', 'application/pdf'));
+  assert.equal((await a.c.ok(api)).documentsFromLog, false);
+  await a.c.ok(api, 'PUT', { documentsFromLog: true });
+  assert.equal((await a.c.ok(api)).documentsFromLog, true);
+  assert.equal((await a.c.ok(api)).humanFromLog, false);
+  const pdf = 'application/pdf';
+  const b = [
+    row(1, '/abc123', pdf), row(2, '/abc123?x=1', pdf, 206, 'bytes 0-49/100'),
+    row(3, '/abc123', pdf, 206, 'bytes 50-99/100'), row(4, '/abc123', pdf),
+    row(5, '/plain1', 'text/html'), row(6, '/fake.pdf', 'text/html'), L(7, { ua: UA.chrome, path: '/no-mime.pdf' }),
+    row(8, '/range1', pdf, 206, 'bytes 0-49/100'), row(9, '/range1', pdf, 206, 'bytes 0-49/100'),
+    row(10, '/secret', pdf, 403), row(11, '/botpdf', pdf, 200, '-', UA.gpt),
+    row(12, '/check1', pdf).replace('GET ', 'HEAD '), row(13, '/curled', pdf, 200, '-', 'curl/8.5'),
+    row(14, '/api123', 'application/msword'), row(15, '/locked', 'text/html; charset=utf-8'),
+    row(16, '/silent', pdf).replace('gi_dnt="-"', 'gi_dnt="1"'), row(17, '/deny1', pdf).replace('gi_gpc="-"', 'gi_gpc="1"'),
+    row(18, '/prefetch', pdf).replace('gi_purpose="-"', 'gi_purpose="prefetch"'),
+    row(19, '/tail', pdf, 206, 'bytes 42-99/100'), row(20, '/abc123', 'Application/PDF; charset=binary'),
+    row(21, '/newdoc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+  ].join('');
+  assert.equal(await push(b, off), off + Buffer.byteLength(b));
+  assert.equal(await push(b, off), off + Buffer.byteLength(b));
+  assert.equal(a.engine.lastSeen.has('t' + a.site.id), false);
+  assert.equal((await a.c.send({ s: 'site1', t: 'v', i: 'v', u: 'https://shop.example/plain1' })).headers.get('x-gi'), 'ok');
+  a.engine.flush();
+  const pages = (await a.c.ok('r/pages?site=site1&r=7d')).pages;
+  assert.deepEqual(Object.fromEntries(pages.map(x => [x.path, x.pv])), { '/abc123': 2, '/range1': 1, '/plain1': 1, '/api123': 1, '/newdoc': 1 });
+  assert.equal(count(a), 2); // GPTBot 与 curl 分别记为一次爬虫请求
+  assert.equal((await a.c.api(api, 'PUT', { humanFromLog: true, documentsFromLog: true })).status, 400);
+  await a.c.ok(api, 'PUT', { humanFromLog: true });
+  assert.equal((await a.c.ok(api)).documentsFromLog, false);
+});
+
+test('混合统计接入 JSON 日志和批量请求，遵守排除路径和站点边界', async t => {
+  const a = await serve(t, { opt: { documentsFromLog: true, exclude: ['/private/*'] } });
+  const data = { ts: now - 1000, ua: UA.iphone, ip: '203.0.113.9', status: 200, host: 'shop.example', path: '/word42', sent_http_content_type: 'application/pdf' };
+  const input = [data,
+    { ...data, path: '/html2', sent_http_content_type: undefined, response: { headers: { 'Content-Type': ['text/html'] } }, contentType: 'application/pdf' },
+    { ...data, path: '/denied', request: { headers: { 'Sec-GPC': ['1'] } } },
+    { ...data, path: '/denied2', request: { headers: { DNT: '1' } } },
+    { ...data, host: 'other.example', path: '/else' }, { ...data, path: '/private/12' }, { ...data, path: '/html', content_type: 'application/pdf', sent_http_content_type: 'text/html' }];
+  const imp = await a.c.raw('/api/sites/site1/import?name=docs', { method: 'POST', headers: { 'X-GI': '1' }, body: input.map(x => JSON.stringify(x)).join('\n') });
+  assert.equal((await imp.json()).views, 1);
+  await a.c.ok('sites/site1', 'PUT', { name: '重载配置' });
+  const r = await a.c.raw('/b?k=gi_key_site1', { method: 'POST', body: [data,
+    { ...data, sent_http_content_type: undefined, path: '/word43', response: { headers: { 'content-type': 'application/msword' } } },
+    { ...data, path: '/word44', gpc: 1 }] });
+  assert.ok(r.ok); a.engine.flush();
+  const pages = (await a.c.ok('r/pages?site=site1&r=7d')).pages;
+  assert.deepEqual(Object.fromEntries(pages.map(x => [x.path, x.pv])), { '/word42': 1, '/word43': 1 });
+  await a.c.ok('sites/site1', 'PUT', { documentsFromLog: false });
+  a.engine.recover();
+  assert.equal(a.engine.lastSeen.has('t' + a.site.id), false);
+});
+
+test('文档日志的隐私请求头不会覆盖代理来源或耗时', () => {
+  const parser = new Parser(), tail = ' gi_type="application/pdf" gi_range="-" gi_dnt="192.0.2.5" gi_gpc="-" gi_purpose="0.456"';
+  const r = parser.line(combined(now) + tail + ' '.repeat(84));
+  assert.equal(r.contentType, 'application/pdf');
+  assert.equal(r.xff, ''); assert.equal(r.ms, null);
+  const original = parser.line(combined(now) + ' "203.0.113.5" 0.123' + tail);
+  assert.equal(original.xff, '203.0.113.5'); assert.equal(original.ms, 123);
 });

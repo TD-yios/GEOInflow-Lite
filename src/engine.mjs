@@ -6,7 +6,7 @@ import { placeName } from './places.mjs';
 import { allowed, parseRobots } from './robots.mjs';
 import { ROLLUPS, listRaw } from './db.mjs';
 import { siteOf } from './site.mjs';
-import { SeenSet, HLL_M, addDays, clip, dayKey, dayNum, dayStart, glob, hllAdd, hourKey, monthOf, monthStart, normPath, token, visitorHash, weekStart } from './util.mjs';
+import { LRU, SeenSet, HLL_M, addDays, clip, dayKey, dayNum, dayStart, glob, hllAdd, hourKey, monthOf, monthStart, normPath, token, visitorHash, weekStart } from './util.mjs';
 
 const IDLE = 30 * 60e3, KEEP = 40 * 60e3, MAX_ACTIVE = 40000, PATH_CAP = 10000, MISC_CAP = 4000, OTHER = '(其他)';
 export const DIM = { channel: 1, source: 2, usrc: 3, umed: 4, campaign: 5, country: 6, region: 7, city: 8, browser: 9, os: 10, device: 11, screen: 12, lang: 13 };
@@ -30,6 +30,7 @@ export class Engine {
     Object.assign(this, { store, catalog, verifier, geo, flushMs }); this.sites = new Map(); this.byPid = new Map(); this.byKey = new Map();
     this.active = new Map(); this.seen = new Map(); this.rt = new Map(); this.waiting = new Map(); this.waitN = 0; this.salts = new Map(); this.after = []; this.written = store.kv('written', 0); this.batch = store.kv('batch', 0);
     this.reset(); this.seq = store.kv('seq', 0) + 1e6; this.secret = store.kv('secret'); if (!this.secret) store.setKv('secret', this.secret = token(32));
+    this.documentViews = new Map(); this.dirtyTracker = new Set();
     this.jobs = new Map(); this.rejects = new Map(); this.lastSeen = new Map(); this.vers = new Map(); this.loadSites();
     verifier.onresolve = (ip, v) => this.resolved(ip, v);
   }
@@ -107,9 +108,16 @@ export class Engine {
 
   /** 访问途中又从新的 AI、搜索、社交或活动来源进入时另起一次访问，来源才不会漏记；普通外链不算，例如支付后跳回 */
   rejoin(v, e) { return (e.ref || e.usrc || e.ch === CH.ai) && e.ch !== CH.direct && e.ch !== CH.referral && (e.ch !== v.ch || this.store.find(e.src) !== v.src >> 3); }
-  view(site, { ts, vid, ip, ua, path, title, cid, env, enter }) {
+  view(site, { ts, vid, ip, ua, path, title, cid, env, enter, documentView = false }) {
     const p = normPath(path, site.opt.keepQuery); if (this.excluded(site, p)) return null;
     this.day(site, dayKey(ts, site.tz)); const who = this.visitorOf(site, ts, { vid, ip, ua });
+    // PDF 阅读器可能对同一文件连续发起多次首段请求。只缓存已匿名化的访客标识。
+    if (documentView) {
+      if (!this.documentViews.has(site.id)) this.documentViews.set(site.id, new LRU(10000));
+      const recent = this.documentViews.get(site.id), key = who.u + ':' + p;
+      if (Math.abs(ts - recent.get(key)) < 10000) return null;
+      recent.set(key, ts);
+    }
     let v = this.live(site, who.u, ts), old = null, e = null; if (v && enter && this.rejoin(v, e = env())) { old = v; v = null; } if (!v) v = this.open(site, ts, who, p, e ? () => e : env); if (old) { v.x.pvs = old.x.pvs; v.x.prev = old; old.x.prev = null; } ts = Math.max(ts, v.ts);
     const { dh, day, rec } = this.touch(site, v, ts), pid = this.pathId(rec, p);
     const x = { site: site.id, ts, id: ++this.seq, v: v.id, u: v.u, path: pid, eng: 0, scroll: 0 }; Object.defineProperty(x, 'day', { value: day, enumerable: false });
@@ -118,7 +126,10 @@ export class Engine {
     this.add('h_human', [site.id, dh], { pv: 1 }); this.add('d_page', [site.id, day, pid], { pv: 1, uv: rec.set.add(2, pid, v.u) ? 1 : 0 });
     if (title) this.titles.set(site.id + ',' + pid, [site.id, pid, clip(title.replace(/\s+/g, ' ').trim(), 160)]);
     for (const g of site.goals) if (g.re?.test(p)) this.goal(site, v, g);
-    this.ring(site.id, { ts, kind: 'human', u: v.u, who: v.x.who, path: p, title, note: v.x.note, src: v.x.note }); this.lastSeen.set('t' + site.id, Date.now()); return v;
+    this.ring(site.id, { ts, kind: 'human', u: v.u, who: v.x.who, path: p, title, note: v.x.note, src: v.x.note });
+    if (!documentView && !site.opt.humanFromLog) this.lastSeen.set('t' + site.id, Date.now());
+    if (this.documentViews.has(site.id)) this.dirtyTracker.add(site.id);
+    return v;
   }
   event(site, { ts, vid, ip, ua, path, name, props, env }) {
     const p = normPath(path, site.opt.keepQuery); name = clip(name, 60).trim(); if (!name || this.excluded(site, p)) return null;
@@ -218,9 +229,11 @@ export class Engine {
       if (this.titles.size) { const q = s.q('INSERT INTO title(site,path,t) VALUES(?,?,?) ON CONFLICT DO UPDATE SET t=excluded.t WHERE t<>excluded.t'); for (const t of this.titles.values()) if (t[2]) q.run(...t); }
       if (this.visitors.size) { const q = s.q('INSERT INTO visitor(site,u,first,last) VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET last=max(last,excluded.last)'); for (const v of this.visitors.values()) q.run(v.site, v.u, v.first, v.last); }
       for (const r of this.hllDirty) s.run('INSERT OR REPLACE INTO hll(site,day,reg) VALUES(?,?,?)', ...r.sd, r.hll);
+      // 混合统计中，文档日志不能更新网页脚本的接入状态。
+      for (const id of this.dirtyTracker) s.setKv('scriptSeen:' + id, this.lastSeen.get('t' + id) || 0);
       for (const f of this.after) f(); this.written += n; s.setKv('batch', this.batch); s.setKv('seq', this.seq); s.setKv('written', this.written); s.setKv('at', Date.now()); if (groups.length) { s.setKv('month', Math.max(...groups.map(x => x[0]))); s.setKv('rawBatch', this.batch); }
     });
-    this.after = []; this.reset(); return n;
+    this.dirtyTracker.clear(); this.after = []; this.reset(); return n;
   }
   start() { this.timer = setInterval(() => { try { this.flush(); this.sweep(); } catch (e) { warn('写入失败，将在下一秒重试：' + e.message); } }, this.flushMs); }
   /** 每次写入后调用：先保证内存有上限，再按时间清理。访问按开始顺序排列，超限时结束最早的（约 50 MB 封顶） */
@@ -248,7 +261,10 @@ export class Engine {
       if (dh) {
         const day = Math.floor(dh / 100), from = dayStart(day, site.tz), to = dayStart(addDays(day, 1), site.tz);
         const recent = s.get(`SELECT max(ts) ts FROM ${s.src('pv', from, to)} WHERE site=? AND ts>=? AND ts<?`, site.id, from, to);
-        this.lastSeen.set('t' + site.id, recent?.ts ?? (from + dh % 100 * 36e5));
+        const tracked = s.kv('scriptSeen:' + site.id);
+        if (tracked !== null) this.documentViews.set(site.id, new LRU(10000));
+        const scriptTime = tracked ?? recent?.ts ?? (from + dh % 100 * 36e5);
+        if (scriptTime) this.lastSeen.set('t' + site.id, scriptTime);
       }
       const logTime = s.get('SELECT max(last) ts FROM source WHERE site=?', site.id)?.ts
         ?? s.get('SELECT max(last) ts FROM h_bot WHERE site=?', site.id)?.ts;
@@ -315,7 +331,9 @@ export class Engine {
     }); this.pend = 0;
   }
   clear(site) {
-    this.flush(); const s = this.store; for (const m of listRaw(s.dir)) { const n = s.attach(m); s.tx(() => { for (const t of ['visit', 'pv', 'ev', 'hit']) s.run(`DELETE FROM ${n}.${t} WHERE site=?`, site.id); }); }
+    this.flush(); this.documentViews.delete(site.id); this.lastSeen.delete('t' + site.id);
+    this.store.setKv('scriptSeen:' + site.id, null);
+    const s = this.store; for (const m of listRaw(s.dir)) { const n = s.attach(m); s.tx(() => { for (const t of ['visit', 'pv', 'ev', 'hit']) s.run(`DELETE FROM ${n}.${t} WHERE site=?`, site.id); }); }
     s.tx(() => { for (const t of [...ROLLUPS, 'title']) s.run(`DELETE FROM ${t} WHERE site=?`, site.id); s.run('UPDATE source SET lines=0,bad=0,since=NULL,until=NULL WHERE site=?', site.id); s.run("DELETE FROM source WHERE site=? AND kind='upload'", site.id); });
     for (const k of [...this.seen.keys()]) if (Math.floor(k / 1e8) === site.id) this.seen.delete(k); for (const [k, v] of this.active) if (v.site === site.id) this.active.delete(k); this.rt.delete(site.id); this.bump(site.id);
   }

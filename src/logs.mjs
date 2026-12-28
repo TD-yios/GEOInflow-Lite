@@ -21,6 +21,26 @@ function request(s) { const a = s.indexOf(' '), b = s.lastIndexOf(' '); if (a < 
 const pick = (o, ks) => { for (const k of ks) { let v = o; for (const p of k.split('>')) v = v?.[p] ?? (v && typeof v === 'object' ? v[Object.keys(v).find(x => x.toLowerCase() === p.toLowerCase())] : undefined); if (Array.isArray(v)) v = v[0]; if (v != null && v !== '') return v; } return undefined; };
 function anyTime(v) { if (v == null) return NaN; if (typeof v === 'number' || /^\d+(\.\d+)?$/.test(v)) { const n = +v; return n > 1e17 ? n / 1e6 : n > 1e14 ? n / 1e3 : n > 1e11 ? n : n * 1000; } const m = /^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})$/.exec(v); return m ? Date.UTC(+m[3], MON[m[2]], +m[1], +m[4], +m[5], +m[6]) - (m[7] === '-' ? -1 : 1) * (+m[8] * 60 + +m[9]) * 6e4 : Date.parse(v); }
 
+// 只使用响应类型。请求头、文件扩展名和查询参数都不能证明返回了文档。
+const DOC_TAIL = /(?:^| )gi_type="([^"]*)" gi_range="([^"]*)" gi_dnt="([^"]*)" gi_gpc="([^"]*)" gi_purpose="([^"]*)" *$/;
+const DOC_TYPES = new Set(['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
+export function documentFields(o) {
+  return {
+    contentType: pick(o, ['sent_http_content_type', 'response>headers>Content-Type', 'resp_headers>Content-Type', 'contentType']),
+    range: pick(o, ['sent_http_content_range', 'response>headers>Content-Range', 'resp_headers>Content-Range', 'contentRange']),
+    dnt: pick(o, ['http_dnt', 'request>headers>DNT', 'dnt']),
+    gpc: pick(o, ['http_sec_gpc', 'request>headers>Sec-GPC', 'gpc']),
+    purpose: pick(o, ['http_sec_purpose', 'request>headers>Sec-Purpose', 'purpose'])
+  };
+}
+function isDocumentView(r, opt) {
+  if (typeof r.contentType !== 'string' || !DOC_TYPES.has(r.contentType.split(';', 1)[0].trim().toLowerCase())) return false;
+  if (r.status !== 200 && !(r.status === 206 && /^bytes 0-\d+\/(?:\d+|\*)$/i.test(r.range))) return false;
+  if (opt.dnt && (String(r.dnt) === '1' || String(r.gpc) === '1')) return false;
+  if (/prefetch|prerender/i.test(r.purpose) || !r.ua) return false;
+  return /Mozilla\//i.test(r.ua) || parseUa(r.ua).browser !== '其他';
+}
+
 export class Parser {
   constructor(format = '') { this.format = format; this.fields = null; }
   /** 返回统一结构；非访问日志行返回 null，注释行返回 undefined */
@@ -31,14 +51,16 @@ export class Parser {
     if (this.fields) return this.w3c(l);
     const m = CLF.exec(l); if (!m) return null; const r = request(unesc(m[12])); if (!r) return null;
     if (this.format !== 'combined') this.format = m[16] === undefined ? 'common' : m[1] ? 'vhost' : 'combined';
-    const tail = m[17] || '', xff = /"((?:\d{1,3}\.){3}\d{1,3}[^"]*|[0-9a-f:]{6,}[^"]*)"/i.exec(tail)?.[1] || '', rt = /(?:^|\s|=)(\d+\.\d{3})(?=\s|$)/.exec(tail)?.[1];
-    return { host: m[1] && !cleanIp(m[1]) && m[1].includes('.') ? m[1] : '', ip: m[2], ts: clfTime(m), method: r.method, path: r.path, status: +m[13], bytes: m[14] === '-' ? 0 : +m[14], ref: m[15] && m[15] !== '-' ? unesc(m[15]) : '', ua: m[16] && m[16] !== '-' ? unesc(m[16]) : '', xff, ms: rt ? Math.round(rt * 1000) : null };
+    const extra = m[17] || '', docs = DOC_TAIL.exec(extra), tail = docs ? extra.slice(0, docs.index) : extra;
+    const xff = /"((?:\d{1,3}\.){3}\d{1,3}[^"]*|[0-9a-f:]{6,}[^"]*)"/i.exec(tail)?.[1] || '', rt = /(?:^|\s|=)(\d+\.\d{3})(?=\s|$)/.exec(tail)?.[1];
+    const fields = docs && { contentType: docs[1], range: docs[2], dnt: docs[3], gpc: docs[4], purpose: docs[5] };
+    return { ...fields, host: m[1] && !cleanIp(m[1]) && m[1].includes('.') ? m[1] : '', ip: m[2], ts: clfTime(m), method: r.method, path: r.path, status: +m[13], bytes: m[14] === '-' ? 0 : +m[14], ref: m[15] && m[15] !== '-' ? unesc(m[15]) : '', ua: m[16] && m[16] !== '-' ? unesc(m[16]) : '', xff, ms: rt ? Math.round(rt * 1000) : null };
   }
   json(l) {
     let o; try { o = JSON.parse(l); } catch { return null; } if (o.msg && o.logger && !o.request) return undefined; this.format = 'json'; const rq = typeof o.request === 'string' ? request(o.request) : null;
     const ts = anyTime(pick(o, ['msec', 'time_iso8601', 'ts', 'time_local', 'timestamp', '@timestamp', 'time', 'start_time', 'date'])), url = String(rq?.path || pick(o, ['request>uri', 'request_uri', 'uri', 'path', 'url', 'RequestPath']) || ''), st = +pick(o, ['status', 'status_code', 'statusCode', 'DownstreamStatus', 'response>status']);
     if (!ts || !url || !st) return null; const dur = pick(o, ['request_time', 'duration', 'responseTime', 'latency']);
-    return { host: String(pick(o, ['host', 'request>host', 'http_host', 'server_name', 'RequestHost']) || '').replace(/:\d+$/, '').toLowerCase(), ip: String(pick(o, ['remote_addr', 'request>client_ip', 'request>remote_ip', 'client_ip', 'clientip', 'remote_ip', 'ip', 'ClientHost']) || ''), ts, method: rq?.method || String(pick(o, ['request_method', 'request>method', 'method', 'RequestMethod']) || 'GET'), path: url.replace(/^https?:\/\/[^/]+/i, '') || '/', status: st, bytes: +pick(o, ['body_bytes_sent', 'bytes_sent', 'size', 'bytes', 'DownstreamContentSize']) || 0, ref: String(pick(o, ['http_referer', 'referer', 'referrer', 'request>headers>Referer', 'request_Referer']) || '').replace(/^-$/, ''), ua: String(pick(o, ['http_user_agent', 'user_agent', 'userAgent', 'ua', 'agent', 'request>headers>User-Agent', 'request_User-Agent']) || ''), xff: String(pick(o, ['http_x_forwarded_for', 'x_forwarded_for', 'request>headers>X-Forwarded-For']) || '').replace(/^-$/, ''), ms: dur == null || isNaN(+dur) ? null : Math.round(+dur * (+dur > 1e6 ? 1e-6 : 1000)) };
+    return { ...documentFields(o), host: String(pick(o, ['host', 'request>host', 'http_host', 'server_name', 'RequestHost']) || '').replace(/:\d+$/, '').toLowerCase(), ip: String(pick(o, ['remote_addr', 'request>client_ip', 'request>remote_ip', 'client_ip', 'clientip', 'remote_ip', 'ip', 'ClientHost']) || ''), ts, method: rq?.method || String(pick(o, ['request_method', 'request>method', 'method', 'RequestMethod']) || 'GET'), path: url.replace(/^https?:\/\/[^/]+/i, '') || '/', status: st, bytes: +pick(o, ['body_bytes_sent', 'bytes_sent', 'size', 'bytes', 'DownstreamContentSize']) || 0, ref: String(pick(o, ['http_referer', 'referer', 'referrer', 'request>headers>Referer', 'request_Referer']) || '').replace(/^-$/, ''), ua: String(pick(o, ['http_user_agent', 'user_agent', 'userAgent', 'ua', 'agent', 'request>headers>User-Agent', 'request_User-Agent']) || ''), xff: String(pick(o, ['http_x_forwarded_for', 'x_forwarded_for', 'request>headers>X-Forwarded-For']) || '').replace(/^-$/, ''), ms: dur == null || isNaN(+dur) ? null : Math.round(+dur * (+dur > 1e6 ? 1e-6 : 1000)) };
   }
   w3c(l) {
     const v = l.split(' '), f = this.fields; if (v.length < f.length) return null; const g = k => { const x = v[f.indexOf(k)]; return x === undefined || x === '-' ? '' : x; }, dec = s => s.replace(/\+/g, ' ');
@@ -54,9 +76,13 @@ export function feed(engine, site, r) {
   const xs = r.xff ? r.xff.split(',').map(cleanIp).filter(Boolean) : []; let ip = cleanIp(r.ip); if (xs.length && (site.opt.cdn || !ip || isPrivate(ip))) ip = xs.find(x => !isPrivate(x)) || ip;
   const bot = engine.catalog.match(r.ua);
   if (bot) { if (r.method === 'OPTIONS') return 'skip'; engine.hit(site, { ...r, ip, bot }); return 'bot'; }
-  if (!site.opt.humanFromLog || r.method !== 'GET' || !(r.status === 200 || r.status === 304) || isAsset(r.path) || /^\/(?:api|\.|wp-json|wp-admin|wp-login|xmlrpc)/i.test(r.path) || /\.(?:xml|txt|php)$/i.test(normPath(r.path))) return 'human';
+  if (r.method !== 'GET') return 'human';
+  const documentView = !site.opt.humanFromLog;
+  if (documentView) {
+    if (!site.opt.documentsFromLog || !ip || !isDocumentView(r, site.opt)) return 'human';
+  } else if (!(r.status === 200 || r.status === 304) || isAsset(r.path) || /^\/(?:api|\.|wp-json|wp-admin|wp-login|xmlrpc)/i.test(r.path) || /\.(?:xml|txt|php)$/i.test(normPath(r.path))) return 'human';
   const q = r.path.includes('?') ? r.path.slice(r.path.indexOf('?') + 1) : '';
-  engine.view(site, { ts: r.ts, ip, ua: r.ua, path: r.path, enter: !!r.ref && r.ref !== '-' || /[?&](?:utm_source|ref|source)=/.test(r.path), env: () => { const u = parseUa(r.ua); return { ...classify({ ref: r.ref, query: q, domains: site.domains, app: u.browser }), ...engine.geo.lookup(ip), ...u, screen: '', lang: '' }; } }); return 'view';
+  const counted = engine.view(site, { documentView, ts: r.ts, ip, ua: r.ua, path: r.path, enter: !!r.ref && r.ref !== '-' || /[?&](?:utm_source|ref|source)=/.test(r.path), env: () => { const u = parseUa(r.ua); return { ...classify({ ref: r.ref, query: q, domains: site.domains, app: u.browser }), ...engine.geo.lookup(ip), ...u, screen: '', lang: '' }; } }); return counted ? 'view' : 'human';
 }
 
 /** 按内容（而非扩展名）判断是否需要解压 */
