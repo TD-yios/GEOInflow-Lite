@@ -235,6 +235,12 @@ window.GI = window.GI || {};
   }
   const pathCols = c => [{ t: '标题', x: r => r.title || '' }, c]; // 导出时标题与路径分成两列
   const pathCell = r => h('div', h('b', { title: r.path }, r.title || r.path), r.title ? h('span', { title: r.path }, r.path) : null);
+  const pageUrl = r => `https://${GI.state.site.domain}${r.path}`;
+  const pageCol = { k: 'path', t: '页面', cls: 'path page-url', cell: r => pathCell({ title: r.title, path: pageUrl(r) }), s: r => r.title || r.path };
+  const pageVisitCol = { k: 'visit', t: '访问', nosort: true, cell: r => h('a', {
+    class: 'link page-visit', href: pageUrl(r), target: '_blank', rel: 'noopener noreferrer',
+    'aria-label': `访问${r.title || r.path}（在新标签页中打开）`, onclick: e => e.stopPropagation()
+  }, '访问', icon('refer', 13)) };
   const mini = parts => { const t = parts.reduce((a, p) => a + p.v, 0) || 1; return h('div', { class: 'mini' }, parts.filter(p => p.v).map(p => h('i', { style: { width: p.v / t * 100 + '%', background: p.color } }))); };
   const toggle = (on, label, fn) => { const b = h('button', { class: 'switch', role: 'switch', 'aria-checked': String(!!on), 'aria-label': label, onclick: () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); fn(v, b); } }); return b; };
   /* 导出给人看的内容：比例写成百分数，时长以秒为单位；页面上筛掉的行不导出 */
@@ -247,5 +253,5 @@ window.GI = window.GI || {};
   }
   const csvBtn = (name, cols, rows) => h('button', { class: 'btn small', onclick: () => csv(name, cols, rows) }, icon('dl', 14), '导出 CSV');
 
-  Object.assign(GI, { h, s, fill, icon, logo, F, delta, tip, tipOn, q, keepFocus, pop, closePop, closeLayers, dialog, modal, confirm, toast, copy, code, cell, sheet, legend, tag, empty, seg, kpi, bars, table, pathCols, pathCell, mini, toggle, csv, csvBtn });
+  Object.assign(GI, { h, s, fill, icon, logo, F, delta, tip, tipOn, q, keepFocus, pop, closePop, closeLayers, dialog, modal, confirm, toast, copy, code, cell, sheet, legend, tag, empty, seg, kpi, bars, table, pathCols, pathCell, pageUrl, pageCol, pageVisitCol, mini, toggle, csv, csvBtn });
 })();

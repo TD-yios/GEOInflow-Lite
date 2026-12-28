@@ -1,6 +1,6 @@
 /* 人类访客：来源、页面、地域设备、转化、留存、明细 */
 (() => {
-  const GI = window.GI, { h, F, C, icon, cell, sheet, legend, kpi, bars, table, pathCell, seg, tag, empty, csvBtn, pathCols, toast } = GI;
+  const GI = window.GI, { h, F, C, icon, cell, sheet, legend, kpi, bars, table, pageUrl, pageCol, pageVisitCol, seg, tag, empty, csvBtn, pathCols, toast } = GI;
   const HUMAN = 'var(--human)', AI = 'var(--ai)';
   const filt = (dim, r) => GI.state.share && 0 ? null : () => GI.filter(dim, r.name);
   /* 多标签排行：一个单元格内切换不同维度 */
@@ -29,13 +29,14 @@
     title: '页面内容', range: true, cmp: false, filters: true, load: () => GI.api.get('r/pages?' + GI.query()),
     render(d) {
       const q = GI.state.q.q || '', box = h('div');
-      const cols = [{ k: 'path', t: '页面', cls: 'path', cell: pathCell, s: r => r.title || r.path }, { k: 'pv', t: '浏览量', r: 1, f: F.n }, { k: 'uv', t: '访客', r: 1, f: F.n }, { k: 'entries', t: '作为落地页', r: 1, f: F.n }, { k: 'bounce', t: '落地跳出率', r: 1, get: r => r.entries ? r.bounces / r.entries : null, f: F.pct }, { k: 'eng', t: '平均阅读', r: 1, get: r => r.pv ? r.eng / r.pv : null, f: F.dur }, { k: 'scroll', t: '阅读深度', r: 1, get: r => r.scrollN ? r.scroll / r.scrollN / 100 : null, x: r => r.scrollN ? Math.round(r.scroll / r.scrollN) + '%' : '', f: v => F.pct(v, 0) }, { k: 'ai', t: 'AI 抓取', r: 1, f: F.n }, { k: 'aiRef', t: 'AI 引荐', r: 1, f: F.n }];
-      let shown = d.pages; const draw = v => { shown = v ? d.pages.filter(p => (p.path + ' ' + (p.title || '')).toLowerCase().includes(v.toLowerCase())) : d.pages; box.replaceChildren(table(cols, shown, { sort: 'pv', onrow: r => GI.pageDialog(r.path), em: v && d.pages.length ? '没有标题或路径包含这段文字的页面' : undefined })); };
+      const cols = [pageCol, { k: 'pv', t: '浏览量', r: 1, f: F.n }, { k: 'uv', t: '访客', r: 1, f: F.n }, { k: 'entries', t: '作为落地页', r: 1, f: F.n }, { k: 'bounce', t: '落地跳出率', r: 1, get: r => r.entries ? r.bounces / r.entries : null, f: F.pct }, { k: 'eng', t: '平均阅读', r: 1, get: r => r.pv ? r.eng / r.pv : null, f: F.dur }, { k: 'scroll', t: '阅读深度', r: 1, get: r => r.scrollN ? r.scroll / r.scrollN / 100 : null, x: r => r.scrollN ? Math.round(r.scroll / r.scrollN) + '%' : '', f: v => F.pct(v, 0) }, { k: 'ai', t: 'AI 抓取', r: 1, f: F.n }, { k: 'aiRef', t: 'AI 引荐', r: 1, f: F.n }];
+      const tableCols = [...cols, pageVisitCol];
+      let shown = d.pages; const draw = v => { shown = v ? d.pages.filter(p => (pageUrl(p) + ' ' + (p.title || '')).toLowerCase().includes(v.toLowerCase())) : d.pages; box.replaceChildren(table(tableCols, shown, { sort: 'pv', onrow: r => GI.pageDialog(r.path), em: v && d.pages.length ? '没有匹配的页面' : undefined })); };
       draw(q);
       return h('div', sheet(
         cell(7, '人类与 AI 的内容偏好', { sub: '每个点是一个页面，虚线为各自的中位数，蓝色偏向 AI、橙色偏向人类；点击可查看页面详情' }, d.pages.filter(p => p.pv || p.ai).length > 2 ? C.quadrant({ points: d.pages.slice(0, 160).map(p => ({ x: p.pv, y: p.ai, name: p.title || p.path, path: p.path })), xName: '人类浏览量', yName: 'AI 抓取次数', onpoint: p => GI.pageDialog(p.path) }) : empty('页面还不够多', '至少有 3 个页面产生访问后开始绘制')),
         tabs(5, [{ k: 'entry', t: '落地页', render: () => bars(d.entry.map(r => ({ label: r.title || r.path, title: r.path, value: r.n, onclick: () => GI.filter('entry', r.path) })), { limit: 9 }) }, { k: 'exit', t: '离开页', render: () => bars(d.exit.map(r => ({ label: r.title || r.path, title: r.path, value: r.n })), { limit: 9 }) }, { k: 'dir', t: '目录', render: () => bars(d.dirs.map(r => ({ label: r.name, value: r.pv })), { limit: 9 }) }])),
-      sheet(cell(12, '全部页面', { right: [h('div', { class: 'search-in' }, icon('search', 15), h('input', { class: 'input', type: 'search', placeholder: '搜索标题或路径', 'aria-label': '搜索页面', value: q, oninput: e => draw(e.target.value.trim()) })), csvBtn('页面内容', [...pathCols(cols[0]), ...cols.slice(1)], () => shown)] }, box)));
+      sheet(cell(12, '全部页面', { right: [h('div', { class: 'search-in' }, icon('search', 15), h('input', { class: 'input', type: 'search', placeholder: '搜索标题或网址', 'aria-label': '搜索页面', value: q, oninput: e => draw(e.target.value.trim()) })), csvBtn('页面内容', [...pathCols(cols[0]), ...cols.slice(1)], () => shown)] }, box)));
     }
   };
 

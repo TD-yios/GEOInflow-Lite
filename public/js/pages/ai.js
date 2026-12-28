@@ -1,6 +1,6 @@
 /* AI 流量：爬虫、抓取页面、引荐、日志、体检 */
 (() => {
-  const GI = window.GI, { h, F, C, icon, cell, sheet, legend, kpi, bars, table, pathCell, mini, seg, tag, empty, csvBtn, pathCols, toast } = GI;
+  const GI = window.GI, { h, F, C, icon, cell, sheet, legend, kpi, bars, table, pageCol, pageVisitCol, mini, seg, tag, empty, csvBtn, pathCols, toast } = GI;
   const AI = 'var(--ai)', HUMAN = 'var(--human)', PU = GI.PURPOSE;
   const purposeName = p => PU[p]?.[0] || { seo_search: '搜索引擎', seo: 'SEO 与监测', other: '其他' }[p] || p, purposeTag = p => tag(purposeName(p), '', PU[p]?.[1] || 'var(--other)');
   const VERIFY = { ok: ['已核验', 'good', '来源 IP 或反向 DNS 与厂商公布的信息一致'], fake: ['疑似伪造', 'bad', '来源 IP 不在厂商公布的完整范围内'], weak: ['未匹配', 'warn', '来源 IP 不在已公布范围内，但厂商说明范围并不完整'], none: ['无法核验', '', '厂商没有公布核验方法，仅依据 User-Agent 声明'], wait: ['待核验', '', '日志中没有可用的来源 IP，或正在核验'] };
@@ -42,14 +42,14 @@
     title: '抓取页面', range: true, load: () => GI.api.get('r/crawled?' + GI.query()),
     render(d) {
       const nl = noLogs(d); if (nl) return nl; const k = d.kpi;
-      const cols = [{ k: 'path', t: '页面', cls: 'path', cell: pathCell, s: r => r.title || r.path }, { k: 'hits', t: '抓取', r: 1, f: F.n }, { k: 'training', t: '训练', r: 1, f: F.n }, { k: 'search', t: '搜索索引', r: 1, f: F.n }, { k: 'user', t: '用户触发', r: 1, f: F.n }, { k: 'rest', t: '其他用途', r: 1, get: r => r.hits - r.training - r.search - r.user, f: F.n }, { k: 'bots', t: '爬虫数', r: 1 }, { k: 'err', t: '失败', r: 1, cell: r => r.err ? h('span', { style: { color: 'var(--bad)' } }, F.n(r.err)) : '0' }, { k: 'pv', t: '人类浏览', r: 1, f: F.n }, { k: 'last', t: '最近抓取', r: 1, x: r => F.stamp(r.last), cell: r => h('span', { class: 'muted nowrap' }, F.ago(r.last)) }];
+      const cols = [pageCol, { k: 'hits', t: '抓取', r: 1, f: F.n }, { k: 'training', t: '训练', r: 1, f: F.n }, { k: 'search', t: '搜索索引', r: 1, f: F.n }, { k: 'user', t: '用户触发', r: 1, f: F.n }, { k: 'rest', t: '其他用途', r: 1, get: r => r.hits - r.training - r.search - r.user, f: F.n }, { k: 'bots', t: '爬虫数', r: 1 }, { k: 'err', t: '失败', r: 1, cell: r => r.err ? h('span', { style: { color: 'var(--bad)' } }, F.n(r.err)) : '0' }, { k: 'pv', t: '人类浏览', r: 1, f: F.n }, { k: 'last', t: '最近抓取', r: 1, x: r => F.stamp(r.last), cell: r => h('span', { class: 'muted nowrap' }, F.ago(r.last)) }];
       const readMap = async e => { const b = e.currentTarget; b.disabled = true; try { const r = await GI.api.post(`sites/${GI.state.site.pid}/sitemap`); toast(`已导入 ${r.count} 个页面`); GI.reload(); } catch (x) { toast(x.message, true); b.disabled = false; } };
       return h('div', sheet(
         h('div', { class: 'cell', style: { padding: '10px 8px' } }, h('div', { class: 'kpis', style: { '--n': 4 } }, kpi({ name: '被抓取页面', value: F.n(k.pages.v), cur: k.pages.v, prev: k.pages.p, neutral: true }), kpi({ name: '站点地图覆盖率', value: k.coverage == null ? '未导入' : F.pct(k.coverage, 0), help: '站点地图中，所选时间内至少被 AI 抓取过一次的页面占比' }), kpi({ name: '从未抓取', value: k.never == null ? '–' : F.n(k.never) }), kpi({ name: '抓取失败页面', value: F.n(k.errPages) }))),
         cell(8, '谁在抓哪些页面', {}, d.matrix.rows.length ? C.matrix({ cols: d.matrix.cols, rows: d.matrix.rows, onrow: r => GI.pageDialog(r.path) }) : empty('所选时间内没有 AI 抓取')),
         cell(4, '目录分布', { sub: '面积代表抓取次数' }, C.treemap({ items: d.dirs, height: 330 }))),
-      sheet(cell(12, '页面明细', { right: csvBtn('AI抓取页面', [...pathCols(cols[0]), ...cols.slice(1)], d.pages) }, table(cols, d.pages, { sort: 'hits', size: 15, onrow: r => GI.pageDialog(r.path) }))),
-      sheet(cell(6, 'AI 还没读过的页面', { sub: d.sitemap ? `来自站点地图的 ${F.int(d.sitemap.count)} 个页面，${F.ago(d.sitemap.at)}更新` : '导入站点地图后，可以看到哪些页面从未被抓取', right: d.sitemap && !GI.state.share ? h('button', { class: 'btn small', onclick: readMap }, '更新站点地图') : null }, d.never.length ? table([{ k: 'path', t: '页面', cls: 'path', cell: pathCell }, { k: 'pv', t: '人类浏览', r: 1, f: F.n }], d.never, { sort: 'pv', size: 10 }) : empty(d.sitemap ? '全部页面都被抓取过' : '还没有站点地图', null, d.sitemap || GI.state.share ? null : h('button', { class: 'btn', onclick: readMap }, '读取站点地图'))),
+      sheet(cell(12, '页面明细', { right: csvBtn('AI抓取页面', [...pathCols(cols[0]), ...cols.slice(1)], d.pages) }, table([...cols, pageVisitCol], d.pages, { sort: 'hits', size: 15, onrow: r => GI.pageDialog(r.path) }))),
+      sheet(cell(6, 'AI 还没读过的页面', { sub: d.sitemap ? `来自站点地图的 ${F.int(d.sitemap.count)} 个页面，${F.ago(d.sitemap.at)}更新` : '导入站点地图后，可以看到哪些页面从未被抓取', right: d.sitemap && !GI.state.share ? h('button', { class: 'btn small', onclick: readMap }, '更新站点地图') : null }, d.never.length ? table([{ ...pageCol, s: r => r.path }, { k: 'pv', t: '人类浏览', r: 1, f: F.n }, pageVisitCol], d.never, { sort: 'pv', size: 10 }) : empty(d.sitemap ? '全部页面都被抓取过' : '还没有站点地图', null, d.sitemap || GI.state.share ? null : h('button', { class: 'btn', onclick: readMap }, '读取站点地图'))),
         cell(6, '抓取失败的地址', { sub: 'AI 爬虫请求后得到 4xx 或 5xx' }, d.errors.length ? table([{ k: 'path', t: '地址', cls: 'path', cell: r => h('b', { title: r.path }, r.path) }, { k: 'status', t: '状态', cell: r => tag(r.status, r.status >= 500 ? 'bad' : 'warn') }, { k: 'n', t: '次数', r: 1, f: F.n }], d.errors, { sort: 'n', size: 10 }) : empty('没有失败的抓取'))));
     }
   };
