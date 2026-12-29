@@ -75,6 +75,49 @@ test('站点上期值与概览一致，按同期钟点截断，访客与爬虫�
   assert.equal(report('r=7d&c=0').summary().prev, undefined);
 });
 
+test('首页与今日概览按站点同一时刻截断，排除截止后的集中流量', t => {
+  const { site, engine, store, catalog } = bare(t, { tz: 'Asia/Kathmandu', opt: { persist: true } });
+  const today = dayStart(20260202, site.tz), yesterday = today - 24 * H;
+  const view = (ts, vid) => engine.view(site, { ...who, vid, ts, path: '/', env: env('https://chatgpt.com/') });
+  const hit = (ts, ua = UA.gpt) => engine.hit(site, { ts, ip: who.ip, ua, bot: catalog.match(ua), path: '/', status: 200 });
+  const at = yesterday + 12 * H + 30 * M;
+  view(yesterday + M, 'early'); hit(yesterday + M);
+  view(at - M, 'early'); view(at - 1, 'early'); hit(at - 1); hit(at - 1, 'Googlebot/2.1');
+  engine.event(site, { ...who, vid: 'event', ts: at - 1, name: 'open', path: '/', env: env() });
+  for (let i = 0; i < 8; i++) { view(at + i * M, 'late' + i); hit(at + i * M); }
+  view(today + M, 'current'); hit(today + M);
+  view(today + 13 * H, 'future'); hit(today + 13 * H);
+  engine.flush();
+  const check = (now, expected) => {
+    const report = r => new Report(store, catalog, site, new URLSearchParams({ r, c: '1' }), now);
+    const s = report('7d').summary(), { kpi } = report('today').overview();
+    assert.deepEqual(s.prev.today, expected);
+    assert.deepEqual(s.today, { uv: 1, pv: 1, ai: 1, aiRef: 1 });
+    for (const k of Object.keys(expected)) {
+      assert.equal(kpi[k].v, s.today[k]);
+      assert.equal(kpi[k].p, expected[k]);
+    }
+  };
+  check(today + 12 * H, { uv: 1, pv: 1, ai: 1, aiRef: 1 });
+  check(today + 12 * H + 30 * M, { uv: 2, pv: 3, ai: 2, aiRef: 2 });
+  check(today + 12 * H + 30 * M + 1, { uv: 3, pv: 4, ai: 3, aiRef: 3 });
+});
+
+test('昨日为夏令时切换日时，按当地中午对比，午夜从零开始', t => {
+  for (const [day, next, noon] of [[20260308, 20260309, 11], [20261101, 20261102, 13]]) {
+    const { site, engine, store, catalog } = bare(t, { tz: 'America/New_York' });
+    const cutoff = dayStart(day, site.tz) + noon * H, today = dayStart(next, site.tz);
+    for (const ts of [cutoff - M, cutoff + M]) {
+      engine.view(site, { ...who, ts, path: '/', env: env('https://chatgpt.com/') });
+      engine.hit(site, { ts, ip: who.ip, ua: UA.gpt, bot: catalog.match(UA.gpt), path: '/', status: 200 });
+    }
+    engine.flush();
+    const summary = now => new Report(store, catalog, site, new URLSearchParams('r=7d&c=1'), now).summary();
+    assert.deepEqual(summary(today).prev.today, { uv: 0, pv: 0, ai: 0, aiRef: 0 });
+    assert.deepEqual(summary(today + 12 * H).prev.today, { uv: 1, pv: 1, ai: 1, aiRef: 1 });
+  }
+});
+
 test('阅读时长只累加差额，并受真实经过时间限制', t => {
   const a = bare(t), d = Y(a), ts = T(a, d, 9); a.engine.view(a.site, { ...who, ts, path: '/', cid: 'x', env: env() }); const g = (s, eng) => a.engine.engage(a.site, { ...who, ts: ts + s * 1000, cid: 'x', eng, scroll: 80 });
   g(10, 10); g(20, 20); g(20, 20); g(21, 99999); const e = rep(a, 'overview', 'r=yesterday').kpi.eng.v; assert.ok(e >= 20 && e <= 27, String(e));

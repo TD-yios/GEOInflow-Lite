@@ -133,10 +133,60 @@ export class Report {
   }
 
   /* —— 各页面 —— */
+  /** 首页和今日概览共用。两个自然日均按站点当地钟点截止，区间左闭右开。 */
+  dayMetrics(day) {
+    const { s, tz, now } = this, id = this.site.id, today = day === this.R.to;
+    const start = dayStart(day, tz), next = dayStart(addDays(day, 1), tz);
+    const clock = (now + tzOffset(now, tz)) % 864e5;
+    const normal = next - start === 864e5;
+    // 夏令时切换日可能有重复或缺失的小时，昨日按每条记录的当地时间比较。
+    const end = today ? now : normal ? start + clock : next;
+    const local = !today && !normal ? ` AND ts+${this.offs(start, next)}<?` : '';
+    const args = from => local ? [id, from, end, dayNum(day) * 864e5 + clock] : [id, from, end];
+    const where = 'WHERE site=? AND ts>=? AND ts<?' + local;
+    const result = { uv: null, pv: null, ai: null, aiRef: null };
+    if (today || this.firstH <= day) {
+      const pv = s.src('pv', start, next), ev = s.src('ev', start, next);
+      // 借助站点和时间索引判断是否有截止后的记录。通常今天可以直接复用汇总。
+      const later = table => s.get(`SELECT 1 FROM ${table} WHERE site=? AND ts>=? AND ts<? LIMIT 1`, id, end, next);
+      if (!local && !later(pv) && !later(ev)) {
+        const all = s.get('SELECT sum(nuv) uv, sum(pv) pv, sum(aiv) aiRef FROM h_human WHERE site=? AND dh BETWEEN ? AND ?', id, day * 100, day * 100 + 23);
+        result.uv = all.uv ?? 0;
+        result.pv = all.pv ?? 0;
+        result.aiRef = all.aiRef ?? 0;
+      } else {
+        // 按浏览和事件发生时间做日内去重，跨午夜的访问也能计入当天访客。
+        const counts = s.get(`SELECT count(DISTINCT u) uv, count(page) pv FROM (
+          SELECT u,1 page FROM ${pv} ${where} UNION ALL SELECT u,NULL page FROM ${ev} ${where}
+        )`, ...args(start), ...args(start));
+        result.uv = counts.uv;
+        result.pv = counts.pv;
+        result.aiRef = s.get(`SELECT count(*) n FROM ${s.src('visit', start, end)} ${where} AND ch=?`, ...args(start), CH.ai).n;
+      }
+    }
+    if (today || this.firstB <= day) {
+      // 抓取量大，完整小时复用汇总，仅扫描截止小时的抓取明细。
+      const hours = normal ? Math.floor(clock / 36e5) : 0, from = start + hours * 36e5;
+      const full = s.get(`SELECT coalesce(sum(hits),0) n FROM h_bot WHERE site=? AND dh>=? AND dh<? AND bot IN ${this.aiIn}`, id, day * 100, day * 100 + hours);
+      result.ai = full.n + s.get(`SELECT count(*) n FROM ${s.src('hit', from, end)} ${where} AND bot IN ${this.aiIn}`, ...args(from)).n;
+    }
+    return result;
+  }
+
   overview() {
     const { R, P } = this, h = this.human(R), p = this.human(P), b = this.bots(R), pb = this.bots(P), S = (rows, X, k) => this.fill(rows, X, k, r => r[k]), kv = (v, q) => ({ v, p: this.cmpH ? q : null }), kb = (v, q) => ({ v, p: this.cmpB ? q : null }), H = f => this.cmpH ? f() : null;
     const A = X => sum(X.ai.map(x => x.hits)), G = (B, X, g) => this.fill(B.rows.filter(r => B.group(r.bot) === g), X, 'hits', r => r.hits), pf = this.F.some(f => f.dim === 'page' && f.op !== 'not');
     let ai = A(b), aiP = A(pb), aiS = G(b, R, 'ai'), aiSP = G(pb, P, 'ai');
+    if (R.live && R.days === 1 && !this.F.length) {
+      const current = this.dayMetrics(R.to);
+      Object.assign(h.tot, { uv: current.uv, pv: current.pv, aiv: current.aiRef });
+      ai = current.ai;
+      if (this.wantCmp) {
+        const previous = this.dayMetrics(P.to);
+        Object.assign(p.tot, { uv: previous.uv, pv: previous.pv, aiv: previous.aiRef });
+        aiP = previous.ai;
+      }
+    }
     if (pf) { const l = `(${this.F.filter(f => f.dim === 'page' && f.op !== 'not').flatMap(f => this.ids(f)).join() || -1})`, q = X => this.s.all(`SELECT day d,0 h,sum(hits) v FROM d_bpage WHERE site=? AND day BETWEEN ? AND ? AND bot IN ${this.aiIn} AND path IN ${l} GROUP BY day`, this.site.id, X.from, X.to), x = q(R), y = q(P); aiS = this.fill(x, R); aiSP = this.fill(y, P); ai = sum(x.map(r => r.v)); aiP = sum(y.map(r => r.v)); }
     const eng = t => this.site.opt.humanFromLog ? null : div(t.eng, t.visits), plats = this.platforms(R, b), mc = Math.max(1, ...plats.map(x => x.crawl)), mr = Math.max(1, ...plats.map(x => x.ref));
     const setup = this.setup(h, b); if (this.F.length) { setup.unshift({ text: `筛选作用于人类访客${pf ? '；AI 抓取只按页面筛选' : '，AI 抓取显示的是全部数据'}` }); if (this.clipped) setup.unshift({ text: '筛选依赖逐条明细，所选时间超出了明细保留范围，只计算了仍保留的部分' }); }
@@ -306,22 +356,15 @@ export class Report {
       uv: h.tot.uv, pv: h.tot.pv, ai: sum(b.ai.map(x => x.hits)), aiRef: h.tot.aiv,
       up: this.spark(this.fill(h.rows, R, 0, r => r.uv)), down: this.spark(this.fill(ai, R, 0, r => r.hits))
     };
-    // 复用站点时区内的原始汇总行。迷你趋势会略去尚未结束的今天。
     if (R.live && R.unit === 'day') {
-      const rows = h.rows.filter(r => r.d === R.to);
-      result.today = {
-        uv: sum(rows.map(r => r.uv)), pv: sum(rows.map(r => r.pv)),
-        ai: sum(ai.filter(r => r.d === R.to).map(r => r.hits)), aiRef: sum(rows.map(r => r.aiv))
-      };
+      result.today = this.dayMetrics(R.to);
       if (this.wantCmp) {
-        // 两个周期分开判断历史是否完整，沿用概览的同一时刻截断和跨天去重。
-        const previous = period => {
-          const human = this.firstH <= period.from ? this.human(period).tot : null;
-          const ai = this.firstB <= period.from ? sum(this.bots(period).ai.map(x => x.hits)) : null;
-          return { uv: human?.uv ?? null, pv: human?.pv ?? null, ai, aiRef: human?.aiv ?? null };
+        const human = this.okH ? this.human(this.P).tot : null;
+        result.prev = {
+          uv: human?.uv ?? null, pv: human?.pv ?? null, aiRef: human?.aiv ?? null,
+          ai: this.okB ? sum(this.bots(this.P).ai.map(x => x.hits)) : null,
+          today: this.dayMetrics(addDays(R.to, -1))
         };
-        const yesterday = span(R.to, R.to, this.tz, this.now, R.to).prev();
-        result.prev = { ...previous(this.P), today: previous(yesterday) };
       }
     }
     return result;
