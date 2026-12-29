@@ -68,22 +68,19 @@ async function homeList() {
   GI.saveSiteOrder = ids => writes.push([...ids]);
   await GI.sitesPage(root);
   const list = root.querySelector('.site-rows'), head = root.querySelector('.site-head');
-  const periods = el => el.children.flat().filter(c => c?.className?.includes('site-period'));
+  const metrics = el => el.querySelector('.site-metrics').children.flat();
   const ranks = () => list.children.map(row => +row.querySelector('.site-rank').textContent);
   const [, prev, next] = root.querySelector('.site-pager').children;
-  return { GI, root, list, head, periods, sites, writes, ranks, prev, next };
+  return { GI, root, list, head, metrics, sites, writes, ranks, prev, next };
 }
 
 test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部站点', async () => {
-  const { GI, root, list, head, periods, sites, writes, ranks, prev, next } = await homeList();
-  assert.deepEqual(periods(head).map(group => group.children[0].children[0]), ['今日', '近7天']);
-  for (const group of periods(head)) {
-    assert.deepEqual(group.children.flat().slice(1).map(c => c.children[0]), ['访客', '浏览量', 'AI 抓取', 'AI 引荐']);
-  }
-  const values = row => periods(row.querySelector('a')).map(group => group.children.flat().slice(1).map(c => +c.querySelector('b').children[0]));
-  assert.deepEqual(values(list.children[0]), [[0, 15, 6, 0], [20, 40, 30, 2]]);
-  const before = periods(list.children[0].querySelector('a')).map(group => group.children.flat().slice(1).map(c => c.querySelector('.site-previous').children[0]));
-  assert.deepEqual(before, [['11', '12', '–', '3'], ['60', '70', '24', '0']]);
+  const { GI, root, list, head, metrics, sites, writes, ranks, prev, next } = await homeList();
+  assert.deepEqual(metrics(head).map(c => c.children[0]), ['访客', '浏览量', 'AI 抓取', 'AI 引荐']);
+  const values = row => metrics(row).map(c => +c.querySelector('b').children[0]);
+  assert.deepEqual(values(list.children[0]), [0, 15, 6, 0]);
+  const before = metrics(list.children[0]).map(c => c.querySelector('.site-previous').children[0]);
+  assert.deepEqual(before, ['11', '12', '–', '3']);
   assert.deepEqual(ranks(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   assert.ok(prev.disabled && !next.disabled);
   next.props.onclick();
@@ -93,7 +90,7 @@ test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部�
   grip.props.onkeydown({ key: 'ArrowUp', currentTarget: { parentElement: row, focus() {} }, preventDefault() {} });
   assert.equal(list.children[9], row);
   assert.equal(root.querySelector('.site-head'), head);
-  assert.deepEqual(values(row), [[10, 15, 6, 0], [30, 40, 30, 2]]);
+  assert.deepEqual(values(row), [10, 15, 6, 0]);
   assert.equal(ranks()[9], 10);
   assert.deepEqual(writes, [[...sites.slice(0, 9), sites[10], sites[9]].map(s => s.pid)]);
   next.props.onclick();
@@ -105,14 +102,14 @@ test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部�
   assert.equal(root.querySelector('.site-rows').children.length, 10);
 });
 
-test('首页分别对比今日和近 7 天的各项指标，区分涨跌、持平、零基数和数据缺失', async () => {
-  const { GI, root, sites, periods } = await homeList();
-  Object.assign(sites[0], {
-    today: { uv: 10, pv: 6, ai: 5, aiRef: 0 }, uv: 9, pv: 10001, ai: 0, aiRef: 2,
-    prev: { today: { uv: 8, pv: 9, ai: null, aiRef: 3 }, uv: 9, pv: 10000, ai: 0, aiRef: 0 }
-  });
+test('首页仅比较今日与昨日同期，区分涨跌、持平、零基数和数据缺失', async () => {
+  const { GI, root, sites, metrics } = await homeList();
+  sites[0].today = { uv: 10, pv: 6, ai: 5, aiRef: 0 };
+  sites[0].prev.today = { uv: 8, pv: 9, ai: null, aiRef: 3 };
+  sites[1].today = { uv: 9, pv: 10001, ai: 0, aiRef: 2 };
+  sites[1].prev.today = { uv: 9, pv: 10000, ai: 0, aiRef: 0 };
   await GI.sitesPage(root);
-  const changes = periods(root.querySelector('.site-row')).map(group => group.children.flat().slice(1).map(metric => {
+  const changes = root.querySelector('.site-rows').children.slice(0, 2).map(row => metrics(row).map(metric => {
     const d = metric.querySelector('.delta');
     return d ? [d.className, d.children[0]?.tag, d.children.at(-1)] : null;
   }));
@@ -123,9 +120,9 @@ test('首页分别对比今日和近 7 天的各项指标，区分涨跌、持�
 });
 
 test('首页指标按全部站点降序、升序、恢复 ID，同值保持手动顺序且不写入账号', async () => {
-  const { list, head, periods, writes, ranks, next } = await homeList();
-  const [today, week] = periods(head).map(group => group.children.flat().slice(1));
-  assert.equal([...today, ...week].filter(b => b.tag === 'button').length, 8);
+  const { list, head, metrics, writes, ranks, next } = await homeList();
+  const today = metrics(head);
+  assert.equal(today.filter(b => b.tag === 'button').length, 4);
   next.props.onclick();
   const row = list.children[0], grip = row.querySelector('.site-grip');
   const up = () => grip.props.onkeydown({ key: 'ArrowUp', currentTarget: { parentElement: row, focus() {} }, preventDefault() {} });
@@ -142,13 +139,13 @@ test('首页指标按全部站点降序、升序、恢复 ID，同值保持手�
   today[0].props.onclick();
   assert.equal(today[0]['data-sort'], 'asc');
   assert.deepEqual(ranks(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 11]);
-  week[0].props.onclick();
-  assert.equal(week[0]['data-sort'], 'desc');
+  today[2].props.onclick();
+  assert.equal(today[2]['data-sort'], 'desc');
   assert.equal(today[0]['data-sort'], 'none');
-  week[1].props.onclick();
+  today[1].props.onclick();
   assert.deepEqual(ranks(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-  week[0].props.onclick(); week[0].props.onclick(); week[0].props.onclick();
-  assert.equal(week[0]['data-sort'], 'none');
+  today[3].props.onclick(); today[3].props.onclick(); today[3].props.onclick();
+  assert.equal(today[3]['data-sort'], 'none');
   assert.equal(grip.disabled, false);
   assert.deepEqual(list.children.map(x => x.dataset.pid), writes[0].slice(0, 10));
   assert.equal(writes.length, 1);

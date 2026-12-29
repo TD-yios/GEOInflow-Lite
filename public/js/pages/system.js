@@ -45,36 +45,25 @@
 
   function siteSheet(sites) {
     const size = 10, pages = Math.ceil(sites.length / size);
-    const metrics = [['uv', '访客'], ['pv', '浏览量', 'opt'], ['ai', 'AI 抓取'], ['aiRef', 'AI 引荐', 'opt']];
-    const periods = [
-      { name: '今日', previous: '昨日同期', read: x => x?.today },
-      { name: '近7天', previous: '前7天同期', read: x => x }
-    ];
-    const columns = [];
-    function sortButton(period, [key, label, cls]) {
-      const column = { name: period.name + label, value: x => period.read(x)?.[key] };
-      column.button = h('button', { type: 'button', class: 'site-sort' + (cls ? ' ' + cls : ''), onclick: () => sortBy(column) },
+    const columns = [['uv', '访客'], ['pv', '浏览量'], ['ai', 'AI 抓取'], ['aiRef', 'AI 引荐']].map(([key, label]) => {
+      const column = { key, name: '今日' + label, previous: '昨日同期' + label };
+      column.button = h('button', { type: 'button', class: 'site-sort', onclick: () => sortBy(column) },
         label, h('span', { class: 'site-sort-mark', 'aria-hidden': 'true' }));
-      columns.push(column);
-      return column.button;
-    }
-    function numbers(x, period) {
-      const current = period.read(x), previous = period.read(x.prev);
-      return h('div', { class: 'site-period r' }, h('span', { class: 'sr' }, period.name),
-        metrics.map(([key, label, cls]) => {
-          const value = current?.[key], before = previous?.[key];
-          return h('span', { class: 'site-metric' + (cls ? ' ' + cls : '') }, h('span', { class: 'sr' }, label),
-            h('b', { title: period.name + label + ' ' + F.int(value) }, F.n(value)),
-            h('span', { class: 'sr' }, period.previous),
-            h('span', { class: 'site-previous faint', title: period.previous + label + ' ' + (before == null ? '数据不完整' : F.int(before)) }, F.n(before)),
-            siteChange(value, before));
-        }));
+      return column;
+    });
+    function numbers(x) {
+      return h('div', { class: 'site-metrics r' }, columns.map(({ key, name, previous }) => {
+        const value = x.today?.[key], before = x.prev?.today?.[key];
+        return h('span', { class: 'site-metric' }, h('span', { class: 'sr' }, name),
+          h('b', { title: name + ' ' + F.int(value) }, F.n(value)),
+          h('span', { class: 'sr' }, previous),
+          h('span', { class: 'site-previous faint', title: previous + ' ' + (before == null ? '数据不完整' : F.int(before)) }, F.n(before)),
+          siteChange(value, before));
+      }));
     }
     const head = h('div', { class: 'site-head site-columns' },
       h('span', { title: '排序 ID' }, 'ID'), h('span', '站点'), h('span', { class: 'site-trend' }, '流量趋势'),
-      periods.map(period => h('div', { class: 'site-period r' },
-        h('span', { class: 'site-period-title' }, period.name, h('small', ' / ' + period.previous)),
-        metrics.map(metric => sortButton(period, metric)))));
+      h('div', { class: 'site-metrics' }, columns.map(column => column.button)));
     const list = h('div', { class: 'site-rows' }), status = h('span', { class: 'sr', role: 'status' });
     const gripHint = pages > 1 ? '拖动排序，拖到翻页按钮可跨页移动，也可按上下方向键移动' : '拖动排序，或按上下方向键移动';
     const rows = sites.map(x => h('div', { class: 'site-item', 'data-pid': x.pid },
@@ -82,7 +71,7 @@
         h('span', { class: 'site-rank num faint', title: '排序 ID' }),
         h('div', { class: 'site-name' }, h('b', { class: 'ell' }, x.name), h('span', { class: 'ell faint', title: x.domain }, x.domain)),
         C.sparkFlow(x.up, x.down),
-        periods.map(period => numbers(x, period)),
+        numbers(x),
         h('span', { class: 'opt faint' }, icon('right'))),
       sites.length > 1 ? h('button', {
         class: 'icon-btn site-grip', type: 'button', title: gripHint,
@@ -110,7 +99,7 @@
       direction = active !== column ? -1 : direction < 0 ? 1 : 0;
       active = direction ? column : null;
       view = active ? [...rows].sort((a, b) => {
-        const x = column.value(siteFor.get(a)), y = column.value(siteFor.get(b));
+        const x = siteFor.get(a).today?.[column.key], y = siteFor.get(b).today?.[column.key];
         return (x == null) - (y == null) || (x - y) * direction;
       }) : rows;
       updateHeaders();
