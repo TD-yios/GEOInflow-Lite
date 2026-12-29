@@ -41,6 +41,7 @@ test('站点汇总按站点时区分别统计今日和近 7 天，趋势略去�
   engine.flush();
   const s = report('7d').summary();
   assert.deepEqual(s.today, { uv: 1, pv: 2, ai: 2, aiRef: 1 });
+  assert.deepEqual(s.prev, { uv: null, pv: null, ai: null, aiRef: null, today: { uv: 0, pv: 0, ai: 0, aiRef: 0 } });
   assert.deepEqual([s.uv, s.pv, s.ai, s.aiRef], [1, 3, 3, 2]);
   assert.deepEqual(s.up, [0, 0, 0, 0, 0, 1]);
   assert.deepEqual(s.down, [0, 0, 0, 0, 0, 1]);
@@ -49,6 +50,29 @@ test('站点汇总按站点时区分别统计今日和近 7 天，趋势略去�
     for (const k of ['uv', 'pv', 'ai', 'aiRef']) assert.equal(data[k], kpi[k].v);
   }
   assert.deepEqual(report('7d', midnight + 24 * H).summary().today, { uv: 0, pv: 0, ai: 0, aiRef: 0 });
+});
+
+test('站点上期值与概览一致，按同期钟点截断，访客与爬虫分别判断历史范围', t => {
+  const a = bare(t, { tz: 'Asia/Tokyo', opt: { persist: true } }), { site, engine, store, catalog } = a;
+  const midnight = dayStart(Y(a), site.tz), now = midnight + 4.5 * H;
+  const report = q => new Report(store, catalog, site, new URLSearchParams(q), now);
+  const at = (day, hour) => midnight + (hour - day * 24) * H;
+  const view = (day, hour) => engine.view(site, { ...who, vid: 'visitor-aaaaaaaa', ts: at(day, hour), path: '/', env: env('https://chatgpt.com/') });
+  const hit = (day, hour) => engine.hit(site, { ts: at(day, hour), ip: who.ip, ua: UA.gpt, bot: catalog.match(UA.gpt), path: '/', status: 200 });
+  view(13, 6); view(7, 1); view(7, 10); view(1, 2); view(1, 8);
+  hit(1, 2); hit(1, 8);
+  engine.flush();
+  const partial = report('r=7d&c=1').summary().prev;
+  assert.deepEqual(partial, { uv: 1, pv: 2, ai: null, aiRef: 2, today: { uv: 1, pv: 1, ai: 1, aiRef: 1 } });
+  hit(13, 5); hit(7, 4); hit(7, 4); hit(7, 6);
+  engine.flush();
+  const { prev } = report('r=7d&c=1').summary();
+  assert.equal(prev.ai, 2);
+  for (const [range, values] of [['today', prev.today], ['7d', prev]]) {
+    const { kpi } = report('r=' + range + '&c=1').overview();
+    for (const key of ['uv', 'pv', 'ai', 'aiRef']) assert.equal(values[key], kpi[key].p);
+  }
+  assert.equal(report('r=7d&c=0').summary().prev, undefined);
 });
 
 test('阅读时长只累加差额，并受真实经过时间限制', t => {

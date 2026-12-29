@@ -33,22 +33,45 @@
   function siteSheet(sites) {
     const size = 10, pages = Math.ceil(sites.length / size);
     const metrics = [['uv', '访客'], ['pv', '浏览量', 'opt'], ['ai', 'AI 抓取'], ['aiRef', 'AI 引荐', 'opt']];
-    const periods = ['今日', '近7天'];
+    const periods = [
+      { name: '今日', previous: '昨日同期', read: x => x?.today },
+      { name: '近7天', previous: '前7天同期', read: x => x }
+    ];
+    const columns = [];
+    function sortButton(period, [key, label, cls]) {
+      const column = { name: period.name + label, value: x => period.read(x)?.[key] };
+      column.button = h('button', { type: 'button', class: 'site-sort' + (cls ? ' ' + cls : ''), onclick: () => sortBy(column) },
+        label, h('span', { class: 'site-sort-mark', 'aria-hidden': 'true' }));
+      columns.push(column);
+      return column.button;
+    }
+    function numbers(x, period) {
+      const current = period.read(x), previous = period.read(x.prev);
+      return h('div', { class: 'site-period r' }, h('span', { class: 'sr' }, period.name),
+        metrics.map(([key, label, cls]) => {
+          const value = current?.[key], before = previous?.[key];
+          return h('span', { class: cls }, h('span', { class: 'sr' }, label),
+            h('b', { title: period.name + label + ' ' + F.int(value) }, F.n(value)),
+            h('span', { class: 'sr' }, period.previous),
+            h('span', { class: 'site-previous faint', title: period.previous + label + ' ' + (before == null ? '数据不完整' : F.int(before)) }, F.n(before)));
+        }));
+    }
     const head = h('div', { class: 'site-head site-columns' },
       h('span', { title: '排序 ID' }, 'ID'), h('span', '站点'), h('span', { class: 'site-trend' }, '流量趋势'),
-      periods.map(title => h('div', { class: 'site-period r' }, h('span', { class: 'site-period-title' }, title),
-        metrics.map(([, label, cls]) => h('span', { class: cls }, label)))));
+      periods.map(period => h('div', { class: 'site-period r' },
+        h('span', { class: 'site-period-title' }, period.name, h('small', ' / ' + period.previous)),
+        metrics.map(metric => sortButton(period, metric)))));
     const list = h('div', { class: 'site-rows' }), status = h('span', { class: 'sr', role: 'status' });
+    const gripHint = pages > 1 ? '拖动排序，拖到翻页按钮可跨页移动，也可按上下方向键移动' : '拖动排序，或按上下方向键移动';
     const rows = sites.map(x => h('div', { class: 'site-item', 'data-pid': x.pid },
       h('a', { class: 'site-row site-columns', href: `#/s/${x.pid}/overview?r=${GI.OVERVIEW_RANGE}&c=1` },
         h('span', { class: 'site-rank num faint', title: '排序 ID' }),
         h('div', { class: 'site-name' }, h('b', { class: 'ell' }, x.name), h('span', { class: 'ell faint', title: x.domain }, x.domain)),
         C.sparkFlow(x.up, x.down),
-        [x.today, x].map((data, i) => h('div', { class: 'site-period r' }, h('span', { class: 'sr' }, periods[i]),
-          metrics.map(([key, label, cls]) => h('span', { class: cls }, h('span', { class: 'sr' }, label), h('b', F.n(data?.[key])))))),
+        periods.map(period => numbers(x, period)),
         h('span', { class: 'opt faint' }, icon('right'))),
       sites.length > 1 ? h('button', {
-        class: 'icon-btn site-grip', type: 'button', title: pages > 1 ? '拖动排序，拖到翻页按钮可跨页移动，也可按上下方向键移动' : '拖动排序，或按上下方向键移动',
+        class: 'icon-btn site-grip', type: 'button', title: gripHint,
         'aria-label': `调整${x.name}的顺序`, 'aria-keyshortcuts': 'ArrowUp ArrowDown',
         onpointerdown: start, onkeydown: byKey
       }, icon('grip', 18)) : null));
@@ -56,18 +79,44 @@
     const prev = h('button', { class: 'btn small', onclick: () => turn(-1) }, '上一页');
     const next = h('button', { class: 'btn small', onclick: () => turn(1) }, '下一页');
     const pager = pages > 1 ? h('nav', { class: 'pager site-pager', 'aria-label': '站点分页' }, count, prev, next) : null;
-    let offset = 0, dragging = false;
+    const siteFor = new Map(rows.map((row, i) => [row, sites[i]]));
+    let offset = 0, dragging = false, active = null, direction = 0, view = rows;
 
-    // 排序和保存始终使用全部站点，序号按当前页在完整列表中的位置计算。
-    function numberRows() {
-      for (let i = 0; i < list.children.length; i++) {
-        list.children[i].querySelector('.site-rank').textContent = offset + i + 1;
+    function updateHeaders() {
+      for (const { button, name } of columns) {
+        const dir = active?.button === button ? direction : 0;
+        button.setAttribute('data-sort', dir < 0 ? 'desc' : dir > 0 ? 'asc' : 'none');
+        button.title = name + (dir < 0 ? '，当前降序，点击升序排列' : dir > 0 ? '，当前升序，点击恢复 ID 排序' : '，点击降序排列');
+        button.setAttribute('aria-label', button.title);
       }
+    }
+    // rows 保持账号的手动顺序。指标排序只改变显示顺序，同值沿用原 ID 顺序。
+    function sortBy(column) {
+      if (dragging) return;
+      direction = active !== column ? -1 : direction < 0 ? 1 : 0;
+      active = direction ? column : null;
+      view = active ? [...rows].sort((a, b) => {
+        const x = column.value(siteFor.get(a)), y = column.value(siteFor.get(b));
+        return (x == null) - (y == null) || (x - y) * direction;
+      }) : rows;
+      updateHeaders();
+      showPage(1);
+      list.firstElementChild?.scrollIntoView({ block: 'nearest' });
+      status.textContent = active ? '已按' + active.name + (direction < 0 ? '降序排列' : '升序排列') : '已恢复 ID 排序';
+    }
+    function numberRows() {
+      for (const row of list.children) row.querySelector('.site-rank').textContent = rows.indexOf(row) + 1;
     }
     function showPage(page) {
       offset = (page - 1) * size;
-      list.replaceChildren(...rows.slice(offset, offset + size));
+      list.replaceChildren(...view.slice(offset, offset + size));
       numberRows();
+      for (const row of list.children) {
+        const grip = row.querySelector('.site-grip');
+        if (!grip) continue;
+        grip.disabled = !!active;
+        grip.title = active ? '恢复 ID 排序后可拖动' : gripHint;
+      }
       prev.disabled = page === 1;
       next.disabled = page === pages;
       count.textContent = `共 ${rows.length} 个站点，第 ${page} / ${pages} 页`;
@@ -95,13 +144,13 @@
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
       e.preventDefault();
       const grip = e.currentTarget, from = rows.indexOf(grip.parentElement), to = from + (e.key === 'ArrowUp' ? -1 : 1);
-      if (dragging || !rows[to]) return;
+      if (active || dragging || !rows[to]) return;
       move(from, to);
       grip.focus({ preventScroll: true });
       save(to);
     }
     function start(e) {
-      if (dragging || !e.isPrimary || e.button !== 0) return;
+      if (active || dragging || !e.isPrimary || e.button !== 0) return;
       e.preventDefault();
       const row = e.currentTarget.parentElement, from = rows.indexOf(row), startY = e.clientY + scrollY;
       const last = offset + list.children.length - 1;
@@ -170,6 +219,7 @@
       window.addEventListener('keydown', k => { if (k.key === 'Escape') finish(false); }, opts);
       window.addEventListener('blur', () => finish(false), opts);
     }
+    updateHeaders();
     showPage(Math.min(pages, history.state?.sitePage || 1));
     return h('div', { class: 'site-list' }, sheet(head, list), pager, status);
   }

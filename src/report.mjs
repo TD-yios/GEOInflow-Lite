@@ -32,7 +32,11 @@ function span(from, to, tz, now, today, yearly) {
 
 export class Report {
   constructor(store, catalog, site, q, now = Date.now(), name = '') {
-    Object.assign(this, { s: store, cat: catalog, site, q, now, tz: site.tz }); this.R = parseRange(q, site.tz, now); this.P = this.R.prev(); const first = t => { const d = store.get(`SELECT min(dh) d FROM ${t} WHERE site=?`, site.id)?.d; return !d || Math.floor(d / 100) <= this.P.from; }; this.okH = first('h_human'); this.okB = first('h_bot'); const c = q.get('c') !== '0'; this.wantCmp = c; this.cmpH = c && this.okH; this.cmpB = c && this.okB;
+    Object.assign(this, { s: store, cat: catalog, site, q, now, tz: site.tz }); this.R = parseRange(q, site.tz, now); this.P = this.R.prev();
+    const first = t => Math.floor((store.get(`SELECT min(dh) d FROM ${t} WHERE site=?`, site.id)?.d || 0) / 100);
+    this.firstH = first('h_human'); this.firstB = first('h_bot');
+    this.okH = this.firstH <= this.P.from; this.okB = this.firstB <= this.P.from;
+    const c = q.get('c') !== '0'; this.wantCmp = c; this.cmpH = c && this.okH; this.cmpB = c && this.okB;
     this.F = q.getAll('f').map(x => { const [dim, op, ...v] = x.split('~'); return { dim, op, value: v.join('~') }; }).filter(f => FCOL[f.dim] && f.value).slice(0, 8); if (name && !FILTERED.has(name)) this.F = []; this.ai = new Set(catalog.aiIds); this.se = new Set(catalog.seIds);
     this.aiIn = `(${catalog.aiIds.join()})`; const m = listRaw(store.dir)[0]; this.hot = m ? monthStart(m) : now; this.notes = [];
   }
@@ -309,6 +313,16 @@ export class Report {
         uv: sum(rows.map(r => r.uv)), pv: sum(rows.map(r => r.pv)),
         ai: sum(ai.filter(r => r.d === R.to).map(r => r.hits)), aiRef: sum(rows.map(r => r.aiv))
       };
+      if (this.wantCmp) {
+        // 两个周期分开判断历史是否完整，沿用概览的同一时刻截断和跨天去重。
+        const previous = period => {
+          const human = this.firstH <= period.from ? this.human(period).tot : null;
+          const ai = this.firstB <= period.from ? sum(this.bots(period).ai.map(x => x.hits)) : null;
+          return { uv: human?.uv ?? null, pv: human?.pv ?? null, ai, aiRef: human?.aiv ?? null };
+        };
+        const yesterday = span(R.to, R.to, this.tz, this.now, R.to).prev();
+        result.prev = { ...previous(this.P), today: previous(yesterday) };
+      }
     }
     return result;
   }

@@ -136,7 +136,7 @@ export class Server {
       // 单次汇总也可能有 200 个站点，分批提交给报表线程，给其他请求留出队列空间。
       for (let i = 0; i < sites.length; i += 16) {
         const batch = sites.slice(i, i + 16);
-        result.push(...await Promise.all(batch.map(async s => ({ ...pub(s), ...JSON.parse((await this.query.report('summary', s, 'r=7d&c=0')).body) }))));
+        result.push(...await Promise.all(batch.map(async s => ({ ...pub(s), ...JSON.parse((await this.query.report('summary', s, 'r=7d&c=1')).body) }))));
       }
       recheck(...sites);
       return out(ordered(result));

@@ -374,10 +374,21 @@ tr.row-detail > td { padding: 0; background: var(--sunken); white-space: normal;
 .site-head, .site-row:only-child { padding-right: var(--grip-space); }
 .site-head > :first-child, .site-trend, .site-rank { text-align: center; }
 .site-period { display: grid; grid-template-columns: repeat(4, 1fr); row-gap: 4px; align-items: center; white-space: nowrap; }
-.site-period > span:not(.site-period-title, .sr) { padding-right: clamp(4px, 100% - 60px, 16%); }
+.site-period > :not(.site-period-title, .sr) { padding-right: clamp(4px, 100% - 60px, 16%); }
 .site-period + .site-period { position: relative; }
 .site-period + .site-period::before { content: ''; position: absolute; left: calc(var(--site-gap) / -2); height: 100%; border-left: 1px solid var(--line); }
 .site-period-title { grid-column: 1 / -1; text-align: center; color: var(--ink); font-weight: 600; }
+.site-period-title small { font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.site-sort { display: flex; flex-direction: row-reverse; align-items: center; gap: 5px; min-height: 28px; margin-block: -4px; }
+.site-sort:hover, .site-sort:focus-visible, .site-sort:not([data-sort="none"]) { color: var(--ink); }
+.site-sort:not([data-sort="none"]) { font-weight: 600; }
+.site-sort-mark { display: grid; gap: 2px; opacity: .5; }
+.site-sort-mark::before, .site-sort-mark::after { content: ''; border-inline: 3.5px solid transparent; }
+.site-sort-mark::before { border-bottom: 4px solid; }
+.site-sort-mark::after { border-top: 4px solid; }
+.site-sort:hover .site-sort-mark, .site-sort:not([data-sort="none"]) .site-sort-mark { opacity: 1; }
+.site-sort[data-sort="desc"] .site-sort-mark::before, .site-sort[data-sort="asc"] .site-sort-mark::after { display: none; }
+.site-previous { display: block; font-size: 12.5px; }
 .site-rows { display: grid; gap: 1px; }
 .site-item { display: flex; align-items: center; background: var(--surface); scroll-margin-top: 130px; }
 .site-row { flex: 1; padding-block: 14px; }
@@ -388,6 +399,7 @@ tr.row-detail > td { padding: 0; background: var(--sunken); white-space: normal;
 .site-row .site-period { font-size: 15px; }
 .site-grip { flex: none; height: 36px; margin-right: 4px; cursor: grab; color: var(--ink-3); touch-action: none; user-select: none; -webkit-touch-callout: none; }
 .site-grip svg { stroke-width: 2.1; }
+.site-grip:disabled { cursor: default; color: var(--line-strong); background: none; touch-action: auto; }
 .site-grip:active { cursor: grabbing; background: var(--hover); transform: scale(.94); }
 @media (hover: hover) { .site-item:has(.site-row:hover) { background: var(--hover); } }
 .sheet:has(.dragging) { overflow-anchor: none; cursor: grabbing; user-select: none; }
