@@ -8,13 +8,22 @@ function dashboard() {
   const location = {}, document = { documentElement: { dataset: {} }, addEventListener() {} };
   function h(tag, props, ...children) {
     return {
-      tag, children, dataset: {}, classList: { contains: () => false, add() {}, remove() {} },
+      tag, props, children, dataset: { pid: props?.['data-pid'] }, classList: { contains: () => false, add() {}, remove() {} },
       className: props?.class, textContent: typeof props === 'string' ? props : '',
       setAttribute(k, v) { this[k] = v; }, removeAttribute(k) { delete this[k]; },
       get isConnected() { return root.contains(this); },
       replaceChildren(...next) { this.children = next; },
       contains(node) { return this === node || this.children.some(c => c?.contains?.(node)); },
-      querySelectorAll() { return []; }, querySelector() { return null; }
+      focus() {}, scrollIntoView() {}, querySelectorAll() { return []; },
+      querySelector(selector) {
+        for (const child of this.children.flat()) {
+          if (!child?.tag) continue;
+          if (child.tag === selector || child.className?.split(' ').includes(selector.slice(1))) return child;
+          const match = child.querySelector(selector);
+          if (match) return match;
+        }
+        return null;
+      }
     };
   }
   const root = h('div');
@@ -38,6 +47,38 @@ function dashboard() {
   const main = () => root.children[0].children[1];
   return { GI, env, go, pages, view: () => main().children.find(el => el.className === 'view'), title: () => main().children[0].children[1].textContent };
 }
+
+test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部站点', async () => {
+  const { GI, env } = dashboard(), root = env.document.getElementById();
+  env.history = { replaceState(state) { this.state = state; } };
+  Object.assign(GI, { C: { sparkFlow: () => null }, F: { n: String } });
+  vm.runInNewContext(fs.readFileSync(new URL('../public/js/pages/system.js', import.meta.url), 'utf8'), env);
+  const sites = Array.from({ length: 11 }, (_, i) => ({ pid: 's' + i, name: '站点' + i }));
+  let saved;
+  GI.api.get = async () => sites;
+  GI.saveSiteOrder = ids => { saved = [...ids]; };
+  await GI.sitesPage(root);
+  const list = root.querySelector('.site-list').children[0];
+  const ranks = () => list.children.map(row => +row.querySelector('.site-rank').textContent);
+  const [, prev, next] = root.querySelector('.site-pager').children;
+  assert.deepEqual(ranks(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.ok(prev.disabled && !next.disabled);
+  next.props.onclick();
+  assert.deepEqual(ranks(), [11]);
+  assert.ok(!prev.disabled && next.disabled);
+  const row = list.children[0], grip = row.querySelector('.site-grip');
+  grip.props.onkeydown({ key: 'ArrowUp', currentTarget: { parentElement: row, focus() {} }, preventDefault() {} });
+  assert.equal(list.children[9], row);
+  assert.equal(ranks()[9], 10);
+  assert.deepEqual(saved, [...sites.slice(0, 9), sites[10], sites[9]].map(s => s.pid));
+  next.props.onclick();
+  assert.deepEqual(ranks(), [11]);
+  assert.equal(list.children[0].dataset.pid, 's9');
+  sites.pop();
+  await GI.sitesPage(root);
+  assert.equal(root.querySelector('.site-pager'), null);
+  assert.equal(root.querySelector('.site-list').children[0].children.length, 10);
+});
 
 test('登录时只迁移可见站点，采用服务端返回顺序，成功后移除本机旧记录', async () => {
   const { GI, env, go } = dashboard(), key = 'gi-site-order:https://stats.example.com/:admin';

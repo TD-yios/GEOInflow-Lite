@@ -31,23 +31,54 @@
 
   /* —— 站点列表 —— */
   function siteSheet(sites) {
-    const status = h('span', { class: 'sr', role: 'status' });
-    const list = sheet(...sites.map(x => h('div', { class: 'site-item', 'data-pid': x.pid },
+    const size = 10, pages = Math.ceil(sites.length / size);
+    const list = sheet(), status = h('span', { class: 'sr', role: 'status' });
+    const rows = sites.map(x => h('div', { class: 'site-item', 'data-pid': x.pid },
       h('a', { class: 'site-row', href: `#/s/${x.pid}/overview?r=${GI.OVERVIEW_RANGE}&c=1` },
+        h('span', { class: 'site-rank num faint', title: '排序 ID' }),
         h('div', h('b', { class: 'ell' }, x.name), h('span', { class: 'ell faint', title: x.domain }, x.domain)),
         C.sparkFlow(x.up, x.down),
         [['访客', x.uv, 1], ['浏览量', x.pv], ['AI 抓取', x.ai, 1], ['AI 引荐', x.aiRef]].map(([t, v, keep]) =>
           h('div', { class: 'r ' + (keep ? '' : 'opt') }, h('b', F.n(v)), h('div', { class: 'faint', style: { 'font-size': '12.5px' } }, t))),
         h('span', { class: 'opt faint' }, icon('right'))),
       sites.length > 1 ? h('button', {
-        class: 'icon-btn site-grip', type: 'button', title: '拖动排序，或按上下方向键移动',
+        class: 'icon-btn site-grip', type: 'button', title: pages > 1 ? '拖动排序，拖到翻页按钮可跨页移动，也可按上下方向键移动' : '拖动排序，或按上下方向键移动',
         'aria-label': `调整${x.name}的顺序`, 'aria-keyshortcuts': 'ArrowUp ArrowDown',
         onpointerdown: start, onkeydown: byKey
-      }, icon('grip', 18)) : null)));
-    const rows = list.children, index = row => [...rows].indexOf(row);
-    let dragging = false;
+      }, icon('grip', 18)) : null));
+    const count = h('span', { class: 'num', 'aria-live': 'polite' });
+    const prev = h('button', { class: 'btn small', onclick: () => turn(-1) }, '上一页');
+    const next = h('button', { class: 'btn small', onclick: () => turn(1) }, '下一页');
+    const pager = pages > 1 ? h('nav', { class: 'pager site-pager', 'aria-label': '站点分页' }, count, prev, next) : null;
+    let offset = 0, dragging = false;
+
+    // 排序和保存始终使用全部站点，序号按当前页在完整列表中的位置计算。
+    function numberRows() {
+      for (let i = 0; i < list.children.length; i++) {
+        list.children[i].querySelector('.site-rank').textContent = offset + i + 1;
+      }
+    }
+    function showPage(page) {
+      offset = (page - 1) * size;
+      list.replaceChildren(...rows.slice(offset, offset + size));
+      numberRows();
+      prev.disabled = page === 1;
+      next.disabled = page === pages;
+      count.textContent = `共 ${rows.length} 个站点，第 ${page} / ${pages} 页`;
+      if (page !== (history.state?.sitePage ?? 1)) history.replaceState({ ...history.state, sitePage: page }, '');
+    }
+    function turn(delta) {
+      if (dragging) return;
+      showPage(offset / size + 1 + delta);
+      scrollTo(0, 0);
+    }
     function move(from, to) {
-      list.insertBefore(rows[from], from < to ? rows[to].nextSibling : rows[to]);
+      const row = rows[from], target = rows[to];
+      rows.splice(from, 1);
+      rows.splice(to, 0, row);
+      if (to < offset || to >= offset + size) return showPage(Math.floor(to / size) + 1);
+      list.insertBefore(row, from < to ? target.nextSibling : target);
+      numberRows();
     }
     function save(to) {
       GI.saveSiteOrder(Array.from(rows, row => row.dataset.pid), list);
@@ -57,7 +88,7 @@
     function byKey(e) {
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
       e.preventDefault();
-      const grip = e.currentTarget, from = index(grip.parentElement), to = from + (e.key === 'ArrowUp' ? -1 : 1);
+      const grip = e.currentTarget, from = rows.indexOf(grip.parentElement), to = from + (e.key === 'ArrowUp' ? -1 : 1);
       if (dragging || !rows[to]) return;
       move(from, to);
       grip.focus({ preventScroll: true });
@@ -66,24 +97,33 @@
     function start(e) {
       if (dragging || !e.isPrimary || e.button !== 0) return;
       e.preventDefault();
-      const row = e.currentTarget.parentElement, from = index(row), startY = e.clientY + scrollY;
-      const step = rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top;
+      const row = e.currentTarget.parentElement, from = rows.indexOf(row), startY = e.clientY + scrollY;
+      const last = offset + list.children.length - 1;
+      const step = last === offset ? row.offsetHeight : rows[offset + 1].getBoundingClientRect().top - rows[offset].getBoundingClientRect().top;
       const edge = list.closest('main').querySelector('.top').offsetHeight;
       const events = new AbortController(), opts = { signal: events.signal };
-      let y = e.clientY, to = from, frame, moved = false;
+      let x = e.clientX, y = e.clientY, to = from, frame, moved = false, drop;
       // 指针由列表捕获，移动行节点时仍能收到松开和取消事件。
       list.setPointerCapture(e.pointerId);
       dragging = true;
       function preview() {
         if (!list.isConnected) return finish(false);
-        const dy = Math.max(-from * step, Math.min((rows.length - 1 - from) * step, y + scrollY - startY));
-        const next = from + Math.round(dy / step);
-        if (next !== to) { move(to, next); to = next; }
+        const dy = Math.max((offset - from) * step, Math.min((last - from) * step, y + scrollY - startY));
+        const position = from + Math.round(dy / step);
+        if (position !== to) { move(to, position); to = position; }
         row.style.transform = `translateY(${dy - (to - from) * step}px)`;
+        if (pager) {
+          const button = document.elementFromPoint(x, y)?.closest('.site-pager button:enabled');
+          if (button !== drop) {
+            drop?.classList.remove('drop');
+            drop = button;
+            drop?.classList.add('drop');
+          }
+        }
         // 边缘自动滚动和手动滚轮都由 scroll 事件更新落点。
         const overflow = Math.min(0, y - edge - 40) || Math.max(0, y - innerHeight + 40);
         cancelAnimationFrame(frame);
-        if (overflow) frame = requestAnimationFrame(() => scrollBy(0, Math.max(-14, Math.min(14, overflow))));
+        if (overflow && !drop) frame = requestAnimationFrame(() => scrollBy(0, Math.max(-14, Math.min(14, overflow))));
       }
       function finish(commit) {
         events.abort();
@@ -92,6 +132,14 @@
         if (list.hasPointerCapture(e.pointerId)) list.releasePointerCapture(e.pointerId);
         row.classList.remove('dragging');
         row.style.transform = '';
+        if (drop) {
+          drop.classList.remove('drop');
+          if (commit) {
+            const position = drop === prev ? offset - 1 : last + 1;
+            move(to, position);
+            to = position;
+          }
+        }
         if (to !== from) {
           if (commit) save(to);
           else move(to, from);
@@ -105,7 +153,7 @@
           row.classList.add('dragging');
           window.addEventListener('scroll', preview, opts);
         }
-        y = p.clientY;
+        x = p.clientX; y = p.clientY;
         preview();
       }, opts);
       list.addEventListener('pointerup', p => { if (p.pointerId === e.pointerId) finish(true); }, opts);
@@ -116,7 +164,8 @@
       window.addEventListener('keydown', k => { if (k.key === 'Escape') finish(false); }, opts);
       window.addEventListener('blur', () => finish(false), opts);
     }
-    return h('div', list, status);
+    showPage(Math.min(pages, history.state?.sitePage || 1));
+    return h('div', { class: 'site-list' }, list, pager, status);
   }
 
   GI.sitesPage = async root => {
