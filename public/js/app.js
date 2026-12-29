@@ -8,12 +8,34 @@
   const base = /^(https?|file):/.test(location.protocol) ? new URL('.', location.href.split('#')[0]).href : 'https://stats.example.com/'; // 原型可能在没有普通网址的预览窗口里打开
   /** 登录后回到原来要看的页面 */
   const remember = () => { if (/^#\/(s\/|sites)/.test(location.hash)) GI.state.back = location.hash; };
+  const sessionChange = typeof BroadcastChannel === 'function' ? new BroadcastChannel('gi-session:' + base) : null;
+  if (sessionChange) sessionChange.onmessage = () => { if (!S.share) location.reload(); };
+  let accountVersion = 0;
+  function clearUser() {
+    accountVersion++;
+    GI.state.me = GI.state.role = GI.state.site = null;
+    GI.state.sites = [];
+  }
+  function leavePage(target) {
+    // 先停止旧页面的渲染和轮询，再清空它依赖的账号与站点。
+    seq++; clearTimeout(timer); clearInterval(liveTimer); side = null;
+    closePop(); GI.closeLayers(); root?.replaceChildren();
+    clearUser();
+    if (location.hash === target) GI.route(); else location.hash = target;
+  }
+  GI.logout = async () => { await GI.api.post('logout'); leavePage('#/login'); };
   async function call(method, path, body, raw) {
     if (GI.mock) return GI.mock(method, path, body);
-    const share = GI.state.share;
+    const share = S.share, version = accountVersion, pid = S.site?.pid;
     const r = await fetch(base + 'api/' + path + (share ? (path.includes('?') ? '&' : '?') + 'share=' + encodeURIComponent(share) : ''), { method, credentials: 'same-origin', headers: { 'X-GI': '1', ...(body && !raw ? { 'Content-Type': 'application/json' } : {}) }, body: raw ? body : body ? JSON.stringify(body) : undefined });
-    if (r.status === 401) { GI.state.me = null; if (!share) { remember(); location.hash = '#/login'; } throw Object.assign(new Error('请先登录'), { code: 401 }); }
     const j = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
+    if (version !== accountVersion || S.share !== share) throw Object.assign(new Error('登录状态已改变'), { code: 401 });
+    if (!share && r.status === 401) { remember(); leavePage('#/login'); }
+    if (r.status === 403 && !share && pid === S.site?.pid && S.role === 'site_admin' && /^(r\/|sites\/|audit\?)/.test(path)) {
+      leavePage('#/sites');
+      toast(j?.error || '站点权限已变更', true);
+    }
+    if (r.ok && method === 'POST' && ['login', 'logout', 'setup'].includes(path)) sessionChange?.postMessage('changed');
     if (!r.ok) throw Object.assign(new Error(j?.error || `请求失败（${r.status}）`), { code: r.status });
     return j;
   }
@@ -21,9 +43,10 @@
 
   /* —— 状态与路由：#/s/<站点>/<页面>?r=today&c=1&f=维度~操作~值 —— */
   const OVERVIEW_RANGE = GI.OVERVIEW_RANGE = 'today';
-  const S = GI.state = { me: null, sites: [], site: null, share: null, r: OVERVIEW_RANGE, from: '', to: '', c: true, filters: [], q: {} };
+  const S = GI.state = { me: null, role: null, sites: [], site: null, share: null, r: OVERVIEW_RANGE, from: '', to: '', c: true, filters: [], q: {} };
   const RANGES = [['today', '今天'], ['yesterday', '昨天'], ['7d', '最近 7 天'], ['30d', '最近 30 天'], ['90d', '最近 90 天'], ['12m', '最近 12 个月']];
   const DIMS = GI.DIMS = { page: '页面', entry: '落地页', channel: '渠道', source: '来源', country: '国家/地区', region: '省份/州', city: '城市', browser: '浏览器', os: '系统', device: '设备', lang: '语言', campaign: '广告活动', aiplat: 'AI 平台' };
+  GI.isAdmin = () => !S.share && S.role === 'admin';
   GI.can = page => !S.share || !['install', 'settings', 'visits', 'hits', 'audit'].includes(page);
   const isDay = d => /^\d{4}-\d\d-\d\d$/.test(d || '') && !isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
   function parse() {
@@ -79,8 +102,13 @@
     if (GI.pages[page]?.title) chrome(GI.pages[page]);
   }
 
-  function siteMenu(btn) {
-    pop(btn, h('div', S.sites.map(x => h('a', { class: 'opt', href: url(cur === 'install' ? 'overview' : cur, { site: x.pid, filters: [] }), onclick: closePop }, h('span', h('span', { style: { display: 'block' } }, x.name), h('span', { class: 'faint', style: { 'font-size': '12px' } }, x.domain)), x.pid === S.site.pid ? icon('check') : null)), h('hr'), h('a', { class: 'opt', href: '#/sites', onclick: closePop }, '全部站点'), h('button', { class: 'opt', onclick: () => { closePop(); GI.addSite(); } }, icon('plus'), '添加站点')));
+  async function siteMenu(btn) {
+    if (S.role === 'site_admin') {
+      await GI.refreshSites();
+      if (!btn.isConnected) return;
+      if (!S.sites.some(s => s.pid === S.site.pid)) return leavePage('#/sites');
+    }
+    pop(btn, h('div', S.sites.map(x => h('a', { class: 'opt', href: url(cur === 'install' ? 'overview' : cur, { site: x.pid, filters: [] }), onclick: closePop }, h('span', h('span', { style: { display: 'block' } }, x.name), h('span', { class: 'faint', style: { 'font-size': '12px' } }, x.domain)), x.pid === S.site.pid ? icon('check') : null)), h('hr'), h('a', { class: 'opt', href: '#/sites', onclick: closePop }, '全部站点'), GI.isAdmin() ? h('button', { class: 'opt', onclick: () => { closePop(); GI.addSite(); } }, icon('plus'), '添加站点') : null));
   }
   GI.footer = () => h('footer', { class: 'app-footer' },
     h('span', `© ${new Date().getFullYear()} GEOInflow Lite`),
@@ -99,7 +127,7 @@
         return list.length ? [t ? h('div', { class: 'nav-h' }, h('i', { style: { background: c } }), t) : null, list.map(([k, ic]) => h('a', { 'data-k': k, href: '#', onclick: () => openNav(false) }, icon(ic), GI.pages[k].title, k === 'realtime' ? (liveEl = h('span', { class: 'live-n num', title: '近 5 分钟在线' })) : null))] : null;
       })),
       h('div', { class: 'side-foot' }, h('button', { class: 'icon-btn', 'aria-label': '外观', title: '外观', onclick: e => pop(e.currentTarget, h('div', [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']].map(([k, n]) => h('button', { class: 'opt', onclick: () => { theme.set(k); closePop(); } }, n, theme.get() === k ? icon('check') : null)))) }, icon('sun')),
-        S.share ? h('span', { class: 'faint', style: { 'font-size': '12.5px' } }, '只读分享') : h('button', { class: 'icon-btn', 'aria-label': '退出登录', title: '退出登录', onclick: async () => { await GI.api.post('logout'); S.me = null; location.hash = '#/login'; } }, icon('out'))));
+        S.share ? h('span', { class: 'faint', style: { 'font-size': '12.5px' } }, '只读分享') : h('button', { class: 'icon-btn', 'aria-label': '退出登录', title: '退出登录', onclick: GI.logout }, icon('out'))));
     root.replaceChildren(h('div', { class: 'shell' }, side, main()));
     clearInterval(liveTimer); const live = () => { if (!document.hidden && S.site && root.contains(liveEl)) GI.api.get('r/live?site=' + S.site.pid).then(d => { liveEl.textContent = d.active || ''; }).catch(() => {}); }; live(); liveTimer = setInterval(live, 20000);
   }
@@ -193,14 +221,14 @@
         if (!seg[2] || !GI.pages[seg[2]] || !GI.can(seg[2])) return location.replace(url('overview'));
         if (!side || !root.contains(side)) shell(); return show(seg[2]);
       }
-      if (S.share) { S.share = S.site = S.me = side = null; S.sites = []; } // 离开分享页后重新读取登录状态与站点列表
+      if (S.share) { S.share = side = null; clearUser(); } // 离开分享页后重新读取登录状态与站点列表
       if (!S.me) {
         if (seg[0] === 's' && root) waitForSite(seg[2] || 'overview');
         const m = await GI.api.get('me'); if (my !== seq) return;
         if (m.setup) return GI.gate.setup(root, m);
         if (!m.user) { remember(); return GI.gate.login(root, m); }
         const sites = await GI.api.get('sites'); if (my !== seq) return;
-        S.me = m.user; S.version = m.version; S.sites = sites;
+        S.me = m.user; S.role = m.role; S.version = m.version; S.sites = sites;
       }
       if (seg[0] === 'login') return S.me ? (location.hash = '#/sites') : GI.gate.login(root, {});
       if (seg[0] === 's') {

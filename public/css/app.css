@@ -360,6 +360,33 @@ a.site-row:hover { background: var(--hover); }
 .check { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 12px; padding: 13px 0; border-top: 1px solid var(--line); align-items: start; }
 .check:first-child { border-top: 0; padding-top: 0; }
 .check b { font-weight: 600; }
+
+/* 用户管理 */
+.user-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr) 110px; align-items: center; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.user-row:last-child { padding-bottom: 0; }
+.user-name { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; }
+.user-name b { font-weight: 600; }
+.user-row .row { justify-content: flex-end; }
+.user-form .user-role { margin-bottom: 18px; }
+.user-form .reset-password { cursor: pointer; width: fit-content; margin: -8px 0 10px; min-height: 36px; }
+.user-form input[readonly] { background: var(--sunken); color: var(--ink-2); }
+.user-form input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); flex: none; }
+.site-choices { border: 1px solid var(--line-strong); border-radius: 7px; max-height: min(32vh, 260px); overflow-y: auto; overscroll-behavior: contain; }
+.site-choice, .site-choices p { padding: 9px 12px; }
+.site-choice { display: flex; align-items: center; gap: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.site-choice + .site-choice { border-top: 1px solid var(--line); }
+.site-choice small { display: block; }
+.site-choice:has(:checked) { background: var(--sunken); }
+@media (hover: hover) { .site-choice:hover { background: var(--hover); } }
+.user-form .btn:active, .user-row .btn:active { transform: scale(.97); }
+@media (max-width: 620px) {
+  .settings-tabs { gap: clamp(8px, 3vw, 16px); }
+  .user-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+  .user-row > .muted { grid-column: 1 / -1; }
+  .user-row .row { grid-area: 1 / 2; gap: 6px; }
+  .user-row .btn, .user-form .btn { min-height: 40px; }
+  .user-form .reset-password { min-height: 40px; }
+}
 .check p { font-size: 13px; color: var(--ink-2); }
 
 /* 访客地图与地域排行共用人类访客的橙色。 */

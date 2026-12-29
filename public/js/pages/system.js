@@ -13,8 +13,15 @@
   const gate = (root, form) => root.replaceChildren(h('div', { class: 'gate' }, art(), h('div', { class: 'gate-form' }, form, GI.footer())));
   GI.gate = {
     login(root) {
-      document.title = '登录 · GEOInflow Lite'; const pw = inp({ type: 'password', autocomplete: 'current-password', required: true, autofocus: true }), b = h('button', { class: 'btn primary' }, '登录');
-      gate(root, h('form', { onsubmit: submit(b, async () => { await GI.api.post('login', { password: pw.value }); const to = S.back || '#/'; S.me = S.back = null; if (location.hash === to) GI.route(); else location.hash = to; }) }, logo(36), h('h1', '登录'), h('p', { class: 'lead' }, '输入管理员密码'), h('input', { type: 'text', name: 'username', value: 'admin', autocomplete: 'username', hidden: true }), field('pw', '密码', pw), b)); pw.focus();
+      document.title = '登录 · GEOInflow Lite';
+      const name = inp({ name: 'username', value: 'admin', autocomplete: 'username', autocapitalize: 'off', spellcheck: 'false', required: true });
+      const pw = inp({ type: 'password', autocomplete: 'current-password', required: true }), b = h('button', { class: 'btn primary' }, '登录');
+      gate(root, h('form', { onsubmit: submit(b, async () => {
+        await GI.api.post('login', { username: name.value.trim(), password: pw.value });
+        const to = S.back || '#/'; S.me = S.back = null;
+        if (location.hash === to) GI.route(); else location.hash = to;
+      }) }, logo(36), h('h1', '登录'), h('p', { class: 'lead' }, 'GEOInflow Lite'), field('username', '用户名', name), field('pw', '密码', pw), b));
+      pw.focus();
     },
     setup(root, m) {
       document.title = '首次设置 · GEOInflow Lite'; const q = new URLSearchParams(location.hash.split('?')[1] || location.search), cd = inp({ required: true, autocomplete: 'off', value: q.get('code') || '' }), pw = inp({ type: 'password', autocomplete: 'new-password', minlength: 8, required: true }), nm = inp({ placeholder: '我的网站', required: true }), dm = inp({ placeholder: 'example.com', required: true, autocapitalize: 'off' }), b = h('button', { class: 'btn primary' }, '开始使用');
@@ -24,10 +31,20 @@
 
   /* —— 站点列表 —— */
   GI.sitesPage = async root => {
-    const list = h('div', GI.loading());
-    root.replaceChildren(h('main', { class: 'main', style: { 'max-width': '1180px' } }, h('header', { class: 'top' }, h('div', { class: 'brand', style: { padding: 0, 'margin-right': 'auto' } }, logo(26), h('span', 'GEOInflow ', h('small', 'Lite'))), h('button', { class: 'btn primary', onclick: () => GI.addSite() }, icon('plus', 14), '添加站点')), h('h1', { style: { 'font-size': '19px', 'font-weight': 650, margin: '8px 0 16px' } }, '全部站点'), list, GI.footer()));
+    const list = h('div', GI.loading()), admin = GI.isAdmin();
+    root.replaceChildren(h('main', { class: 'main', style: { 'max-width': '1180px' } },
+      h('header', { class: 'top' },
+        h('div', { class: 'brand', style: { padding: 0, 'margin-right': 'auto' } }, logo(26), h('span', 'GEOInflow ', h('small', 'Lite'))),
+        admin ? h('button', { class: 'btn primary', onclick: () => GI.addSite() }, icon('plus', 14), '添加站点') : null,
+        h('button', { class: 'icon-btn', 'aria-label': '退出登录', title: '退出登录', onclick: GI.logout }, icon('out'))),
+      h('h1', { style: { 'font-size': '19px', 'font-weight': 650, margin: '8px 0 16px' } }, '全部站点'), list, GI.footer()));
     try {
-      const d = await GI.api.get('sites/summary'); if (!d.length) return list.replaceChildren(sheet(h('div', { class: 'cell' }, empty('还没有站点', '添加网站后，几分钟内就能看到第一批访问', h('button', { class: 'btn primary', onclick: () => GI.addSite() }, '添加站点')))));
+      const d = await GI.api.get('sites/summary');
+      if (!list.isConnected) return;
+      S.sites = d.map(({ pid, name, domain, timezone }) => ({ pid, name, domain, timezone }));
+      if (!d.length) return list.replaceChildren(sheet(h('div', { class: 'cell' }, admin
+        ? empty('还没有站点', '添加网站后，几分钟内就能看到第一批访问', h('button', { class: 'btn primary', onclick: () => GI.addSite() }, '添加站点'))
+        : empty('暂无可访问的站点', '请联系系统管理员分配站点'))));
       list.replaceChildren(h('p', { class: 'muted', style: { margin: '-10px 0 16px', 'font-size': '13.5px' } }, '最近 7 天，水线之上是人类访客，之下是 AI 抓取'), sheet(...d.map(x => h('a', { class: 'site-row', href: `#/s/${x.pid}/overview?r=${GI.OVERVIEW_RANGE}&c=1` }, h('div', h('b', { class: 'ell', style: { display: 'block' } }, x.name), h('span', { class: 'faint' }, x.domain)), C.sparkFlow(x.up, x.down), ...[['访客', x.uv, 1], ['浏览量', x.pv], ['AI 抓取', x.ai, 1], ['AI 引荐', x.aiRef]].map(([t, v, keep]) => h('div', { class: 'r ' + (keep ? '' : 'opt') }, h('b', F.n(v)), h('div', { class: 'faint', style: { 'font-size': '12.5px' } }, t))), h('span', { class: 'opt faint' }, icon('right'))))));
     } catch (e) { list.replaceChildren(empty('没有读取到站点', e.message)); }
   };
@@ -41,7 +58,7 @@
   GI.pages.install = {
     title: '数据接入', load: () => GI.api.get(`sites/${S.site.pid}/install`), poll: 0,
     render(d) {
-      const at = GI.api.base.replace(/\/$/, ''), fix = t => t.replaceAll('{{BASE}}', at), plain = at.startsWith('http:') && !/^http:\/\/(localhost|127\.|192\.168\.|10\.)/.test(at); for (const k of ['snippet', 'agent', 'worker', 'php']) d[k] = fix(d[k]);
+      const at = GI.api.base.replace(/\/$/, ''), fix = t => t.replaceAll('{{BASE}}', at), plain = at.startsWith('http:') && !/^http:\/\/(localhost|127\.|192\.168\.|10\.)/.test(at); for (const k of ['snippet', 'agent', 'worker', 'php']) if (d[k]) d[k] = fix(d[k]);
       const st = x => x.last ? tag(`${F.ago(x.last)}收到数据`, 'good') : tag('等待数据', 'warn'), path = inp({ class: 'input mono', placeholder: '/www/wwwlogs/example.com.log' }), add = h('button', { class: 'btn primary' }, '开始读取'), wayBox = h('div'), pid = S.site.pid;
       const ways = {
         file: ['本机日志', () => h('div', h('p', { class: 'muted', style: { 'margin-bottom': '12px' } }, '统计服务和网站在同一台服务器时使用；填写 Nginx、Apache 或 Caddy 的访问日志路径，格式自动识别，日志切割后自动续读'), h('form', { class: 'row', onsubmit: submit(add, async () => { const r = await GI.api.post(`sites/${pid}/logs`, { path: path.value.trim() }); toast(r.message || '已开始读取'); GI.reload(); }) }, path, add), d.found.length ? h('div', { style: { 'margin-top': '12px' } }, h('span', { class: 'hint' }, '在这台服务器上找到的日志：'), h('div', { class: 'row wrap', style: { 'margin-top': '6px' } }, d.found.map(p => h('button', { class: 'btn small mono', onclick: () => { path.value = p; } }, p)))) : null)],
@@ -50,29 +67,39 @@
         code: ['程序上报', () => h('div', h('p', { class: 'muted', style: { 'margin-bottom': '12px' } }, 'WordPress 网站下载插件后，在后台「插件 · 安装插件 · 上传插件」中启用即可；插件已填好站点信息，同时统计人类访客与 AI 爬虫'), h('a', { class: 'btn', href: `${GI.api.base}api/sites/${pid}/wordpress?base=${encodeURIComponent(at)}`, download: '' }, icon('dl', 15), '下载 WordPress 插件'), h('p', { class: 'muted', style: { margin: '20px 0 12px' } }, '其他 PHP 网站把下面的代码放在入口文件（如 index.php）最前面，只上报机器人的请求'), code(d.php))],
         upload: ['上传历史日志', () => { const fn = h('span', { class: 'muted', style: { flex: 1, 'overflow-wrap': 'anywhere' } }, '还没有选择文件'), f = h('input', { type: 'file', class: 'sr', accept: '.log,.gz,.txt,.json', 'aria-label': '选择日志文件', onchange: () => { fn.textContent = f.files[0] ? `${f.files[0].name}（${F.bytes(f.files[0].size)}）` : '还没有选择文件'; } }), b = h('button', { class: 'btn primary' }, '上传并分析'); return h('div', h('p', { class: 'muted', style: { 'margin-bottom': '12px' } }, '补录接入之前的抓取记录，支持 .log 与 .gz；与已有数据重叠的时段会自动跳过'), h('form', { class: 'row', onsubmit: submit(b, async () => { if (!f.files[0]) return toast('请先选择一个日志文件', true); b.textContent = '正在分析…'; try { const r = await GI.api.upload(`sites/${pid}/import?name=${encodeURIComponent(f.files[0].name)}`, f.files[0]); toast(`读取 ${F.int(r.lines)} 行，识别 ${F.int(r.bots)} 次机器人请求${r.skipped ? `，跳过重叠时段 ${F.int(r.skipped)} 行` : ''}${r.otherHost ? `，其他域名 ${F.int(r.otherHost)} 行` : ''}`); GI.reload(); } finally { b.textContent = '上传并分析'; } }) }, h('label', { class: 'btn file' }, f, icon('page', 15), '选择文件'), fn, b)); }]
       };
-      const srcBox = h('div', { class: 'src-box' }), drawSrc = list => { const k = JSON.stringify(list.map(r => [r, F.ago(r.last)])); if (k === srcBox.key) return; srcBox.key = k; GI.keepFocus(srcBox, () => srcBox.replaceChildren(list.length ? sheet(cell(12, '日志来源', {}, table([{ k: 'name', t: '来源', cell: r => h('div', h('code', r.name), r.error ? h('div', { style: { color: 'var(--bad)', 'font-size': '12.5px' } }, r.error) : null) }, { k: 'format', t: '格式', f: v => v || '等待识别' }, { k: 'lines', t: '已读行数', r: 1, f: F.int }, { k: 'bad', t: '无法解析', r: 1, f: F.int }, { k: 'last', t: '最近数据', r: 1, f: F.ago }, { k: 'op', t: '', nosort: 1, r: 1, cell: r => h('button', { class: 'btn small danger', onclick: async () => { if (await GI.confirm('停止读取这个日志？', '已经统计的数据会保留', { ok: '停止读取', danger: true })) { await GI.api.del(`sites/${pid}/logs/${r.id}`); GI.reload(); } } }, '移除') }], list))) : '')); }; drawSrc(d.sources);
+      const srcBox = h('div', { class: 'src-box' }), drawSrc = list => { const k = JSON.stringify(list.map(r => [r, F.ago(r.last)])); if (k === srcBox.key) return; srcBox.key = k; GI.keepFocus(srcBox, () => srcBox.replaceChildren(list.length ? sheet(cell(12, '日志来源', {}, table([{ k: 'name', t: '来源', cell: r => h('div', h('code', r.name), r.error ? h('div', { style: { color: 'var(--bad)', 'font-size': '12.5px' } }, r.error) : null) }, { k: 'format', t: '格式', f: v => v || '等待识别' }, { k: 'lines', t: '已读行数', r: 1, f: F.int }, { k: 'bad', t: '无法解析', r: 1, f: F.int }, { k: 'last', t: '最近数据', r: 1, f: F.ago }, { k: 'op', t: '', nosort: 1, r: 1, cell: r => h('button', { class: 'btn small danger', onclick: async () => { if (await GI.confirm('停止读取这个日志？', '已经统计的数据会保留', { ok: '停止读取', danger: true })) { await GI.api.del(`sites/${pid}/logs/${r.id}`); GI.reload(); } } }, '移除') }], list))) : '')); }; if (d.sources) drawSrc(d.sources);
       const s1 = h('span', st(d.tracker)), s2 = h('span', st(d.logs)), watch = setInterval(() => {
         if (!GI.isActive(s1)) return clearInterval(watch);
         if (!document.hidden) GI.api.get(`sites/${pid}/install`).then(x => {
           if (!GI.isActive(s1)) return;
-          s1.replaceChildren(st(x.tracker)); s2.replaceChildren(st(x.logs)); drawSrc(x.sources);
+          s1.replaceChildren(st(x.tracker)); s2.replaceChildren(st(x.logs)); if (x.sources) drawSrc(x.sources);
         }).catch(() => {});
       }, 3000);
-      if (wayOf !== pid) { wayOf = pid; logWay = 'file'; } const drawWay = () => wayBox.replaceChildren(h('div', { class: 'tabs', role: 'tablist' }, Object.entries(ways).map(([k, [t]]) => h('button', { role: 'tab', 'aria-selected': String(k === logWay), onclick: () => { logWay = k; GI.keepFocus(wayBox, drawWay); } }, t))), ways[logWay][1]()); drawWay();
+      if (wayOf !== pid) { wayOf = pid; logWay = 'file'; } const drawWay = () => wayBox.replaceChildren(h('div', { class: 'tabs', role: 'tablist' }, Object.entries(ways).map(([k, [t]]) => h('button', { role: 'tab', 'aria-selected': String(k === logWay), onclick: () => { logWay = k; GI.keepFocus(wayBox, drawWay); } }, t))), ways[logWay][1]()); if (GI.isAdmin()) drawWay();
       return h('div', sheet(
         cell(12, '第一步：统计人类访客', { right: s1 }, h('p', { class: 'muted', style: { 'margin-bottom': '12px' } }, '把这行代码放进网站每个页面的 <head>，单页应用的路由切换会自动识别'), code(d.snippet), plain ? h('p', { class: 'hint', style: { 'margin-top': '10px', color: 'var(--warn)' } }, '当前通过 HTTP 访问统计后台；如果网站使用 HTTPS，浏览器会拦截 HTTP 脚本，请先为统计服务配置 HTTPS 域名') : null, h('div', { class: 'row wrap', style: { 'margin-top': '14px' } }, h('button', { class: 'btn', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { const r = await GI.api.post(`sites/${pid}/verify`); toast(r.message, !r.ok); if (r.ok) GI.reload(); } catch (x) { toast(x.message, true); } b.disabled = false; } }, '检查是否装好'), h('span', { class: 'hint' }, d.scriptSize ? `脚本压缩后 ${F.bytes(d.scriptSize)}，不使用 Cookie` : ''))),
-        cell(12, '第二步：统计 AI 爬虫', { right: s2 }, h('p', { class: 'muted', style: { 'margin-bottom': '14px' } }, 'AI 爬虫不执行网页脚本，需要从服务器日志中识别；选择一种适合你的方式'), wayBox)),
-      srcBox,
+        cell(12, '第二步：统计 AI 爬虫', { right: s2 }, GI.isAdmin() ? [h('p', { class: 'muted', style: { 'margin-bottom': '14px' } }, 'AI 爬虫不执行网页脚本，需要从服务器日志中识别；选择一种适合你的方式'), wayBox] : h('p', { class: 'muted' }, '请联系系统管理员接入服务器日志'))),
+      GI.isAdmin() ? srcBox : null,
       sheet(cell(6, '记录事件', { sub: '按钮点击、表单提交等，可用于转化目标' }, code("gi('signup')\ngi('purchase', { plan: '专业版' })"), h('p', { class: 'hint', style: { margin: '10px 0 8px' } }, '也可以直接写在 HTML 上，不需要写脚本'), code('<button data-gi="signup">注册</button>')), cell(6, '不统计自己的访问', { sub: '在你的网站地址后加上参数打开一次，当前浏览器会记住这个选择' }, code(`https://${S.site.domain}/?gi-ignore=1`), h('p', { class: 'hint', style: { margin: '10px 0 8px' } }, '恢复统计'), code(`https://${S.site.domain}/?gi-ignore=0`))));
     }
   };
 
   /* —— 设置 —— */
+  const settingsTabs = () => [
+    ['site', '站点', `sites/${S.site.pid}`, siteTab],
+    ...(GI.isAdmin() ? [['data', '数据', 'system', dataTab], ['bots', '爬虫目录', 'bots', botsTab], ['users', '用户管理', 'users', usersTab]] : []),
+    ['account', '账户与安全', 'account', accountTab]
+  ];
   GI.pages.settings = {
-    title: '系统设置', load: async () => { const at = { site: `sites/${S.site.pid}`, data: 'system', bots: 'bots', account: 'account' }, t = Object.hasOwn(at, S.q.t || '') ? S.q.t : 'site'; return { t, d: await GI.api.get(at[t]) }; },
-    render({ t, d }) {
-      const bar = h('div', { class: 'tabs', role: 'tablist' }, [['site', '站点'], ['data', '数据'], ['bots', '爬虫目录'], ['account', '账户与安全']].map(([k, n]) => h('button', { role: 'tab', 'aria-selected': String(k === t), onclick: () => GI.go('settings', { extra: { t: k } }) }, n)));
-      return h('div', bar, { site: siteTab, data: dataTab, bots: botsTab, account: accountTab }[t](d));
+    title: '系统设置',
+    async load() {
+      const tabs = settingsTabs(), current = tabs.find(([key]) => key === S.q.t) || tabs[0];
+      if (current[0] === 'users') await GI.refreshSites();
+      return { tabs, current, d: await GI.api.get(current[2]) };
+    },
+    render({ tabs, current, d }) {
+      const bar = h('div', { class: 'tabs settings-tabs', role: 'tablist' }, tabs.map(([k, n]) => h('button', { role: 'tab', 'aria-selected': String(k === current[0]), onclick: () => GI.go('settings', { extra: { t: k } }) }, n)));
+      return h('div', bar, current[3](d));
     }
   };
   const line = (title, desc, ctl) => h('div', { class: 'check', style: { 'grid-template-columns': 'minmax(0,1fr) auto', 'align-items': 'center' } }, h('div', h('b', title), h('p', desc)), ctl);
@@ -84,12 +111,12 @@
       finally { source.disabled = false; }
     } }, [['script', '网页脚本'], ['mixed', '混合统计'], ['log', '全站日志']].map(([value, label]) => h('option', { value, selected: mode === value }, label)));
     const put = async (b, msg = '已保存') => { await GI.api.put(`sites/${S.site.pid}`, b); await GI.refreshSites(); toast(msg); }, save = (b, msg) => put(b, msg).catch(e => { toast(e.message, true); GI.reload(); }); // 表单出错时保留已填内容，开关出错时恢复原状
-    const n = inp({ value: d.name, required: true }), dm = inp({ value: d.domain, required: true }), tz = inp({ value: d.timezone, list: 'tzs', required: true }), b = h('button', { class: 'btn primary' }, '保存'), qs = inp({ value: (d.keepQuery || []).join(', '), placeholder: '例如 id, category' }), ex = h('textarea', { class: 'input mono', rows: 3, placeholder: '/admin/*' }, (d.exclude || []).join('\n')), b2 = h('button', { class: 'btn primary' }, '保存');
+    const n = inp({ value: d.name, required: true }), dm = inp({ value: d.domain, disabled: !GI.isAdmin(), required: true }), tz = inp({ value: d.timezone, list: 'tzs', required: true }), b = h('button', { class: 'btn primary' }, '保存'), qs = inp({ value: (d.keepQuery || []).join(', '), placeholder: '例如 id, category' }), ex = h('textarea', { class: 'input mono', rows: 3, placeholder: '/admin/*' }, (d.exclude || []).join('\n')), b2 = h('button', { class: 'btn primary' }, '保存');
     return h('div', sheet(
-      cell(6, '基本信息', {}, h('form', { onsubmit: submit(b, async () => { await put({ name: n.value.trim(), domain: dm.value.trim(), timezone: tz.value.trim() }); GI.reload(); }) }, field('st-n', '网站名称', n), field('st-d', '网站域名', dm, '多个域名用逗号分隔'), field('st-z', '统计时区', tz, '决定每天从几点开始；修改后只影响之后的数据'), h('datalist', { id: 'tzs' }, (Intl.supportedValuesOf?.('timeZone') || []).map(z => h('option', { value: z }))), b)),
+      cell(6, '基本信息', {}, h('form', { onsubmit: submit(b, async () => { await put({ name: n.value.trim(), domain: GI.isAdmin() ? dm.value.trim() : undefined, timezone: tz.value.trim() }); GI.reload(); }) }, field('st-n', '网站名称', n), field('st-d', '网站域名', dm, GI.isAdmin() ? '多个域名用逗号分隔' : '由系统管理员管理'), field('st-z', '统计时区', tz, '决定每天从几点开始；修改后只影响之后的数据'), h('datalist', { id: 'tzs' }, (Intl.supportedValuesOf?.('timeZone') || []).map(z => h('option', { value: z }))), b)),
       cell(6, '采集范围', {}, h('form', { onsubmit: submit(b2, () => put({ keepQuery: qs.value.split(/[,，\s]+/).filter(Boolean), exclude: ex.value.split('\n').map(x => x.trim()).filter(Boolean) })) }, field('st-q', '保留的网址参数', qs, '默认去掉问号后的内容，避免同一页面被拆成很多条'), field('st-x', '不统计的路径', ex, '每行一条，可用 * 通配，对人类与 AI 都生效'), b2))),
     sheet(cell(12, '统计方式', {}, line('访客标识', '开启后在访客浏览器保存一个随机编号，可计算留存、新老访客与跨天去重；关闭时完全无痕，每天更换标识', toggle(d.persist, '访客标识', v => save({ persist: v }, v ? '已开启，从现在起计算留存' : '已切换为无痕统计'))), line('真人访问', '混合统计用脚本统计网页，用日志统计 PDF、Word 和站点标记的原始附件。全站日志模式会停用脚本计数。', source), line('网站使用了 CDN', '日志中记录的是 CDN 节点地址时开启，改用 X-Forwarded-For 里的来源地址核验爬虫；需要先在日志格式中加入这个字段', toggle(d.cdn, '网站使用了 CDN', v => save({ cdn: v }))), line('遵守「请勿跟踪」', '浏览器开启 DNT 或 GPC 时不统计', toggle(d.dnt, '遵守请勿跟踪', v => save({ dnt: v }))))),
-    sheet(cell(12, '分享与删除', {}, line('公开只读链接', d.share ? h('span', { style: { 'overflow-wrap': 'anywhere' } }, GI.api.base + '#/share/' + d.share) : '生成一个不需要登录的只读链接，不包含访问明细、日志与设置', h('div', { class: 'row' }, d.share ? h('button', { class: 'btn small', onclick: () => GI.copy(GI.api.base + '#/share/' + d.share) }, '复制') : null, toggle(d.share, '公开只读链接', async v => { await save({ share: v }, v ? '分享链接已生成' : '分享链接已失效'); GI.reload(); }))), line('清空统计数据', '删除这个站点的全部访问与抓取记录，保留站点与设置', h('button', { class: 'btn danger', onclick: async () => { if (await GI.confirm(`清空「${d.name}」的全部数据？`, '访问、抓取与汇总记录都会删除，无法恢复', { ok: '清空数据', danger: true })) { await GI.api.post(`sites/${S.site.pid}/clear`); toast('数据已清空'); } } }, '清空数据')), line('删除站点', '同时删除站点设置与全部数据', h('button', { class: 'btn danger', onclick: async () => { if (await GI.confirm(`删除「${d.name}」？`, '站点设置与全部统计数据都会删除，无法恢复', { ok: '删除站点', danger: true })) { await GI.api.del(`sites/${S.site.pid}`); await GI.refreshSites(); S.site = null; location.hash = '#/sites'; toast('站点已删除'); } } }, '删除站点')))));
+    GI.isAdmin() && sheet(cell(12, '分享与删除', {}, line('公开只读链接', d.share ? h('span', { style: { 'overflow-wrap': 'anywhere' } }, GI.api.base + '#/share/' + d.share) : '生成一个不需要登录的只读链接，不包含访问明细、日志与设置', h('div', { class: 'row' }, d.share ? h('button', { class: 'btn small', onclick: () => GI.copy(GI.api.base + '#/share/' + d.share) }, '复制') : null, toggle(d.share, '公开只读链接', async v => { await save({ share: v }, v ? '分享链接已生成' : '分享链接已失效'); GI.reload(); }))), line('清空统计数据', '删除这个站点的全部访问与抓取记录，保留站点与设置', h('button', { class: 'btn danger', onclick: async () => { if (await GI.confirm(`清空「${d.name}」的全部数据？`, '访问、抓取与汇总记录都会删除，无法恢复', { ok: '清空数据', danger: true })) { await GI.api.post(`sites/${S.site.pid}/clear`); toast('数据已清空'); } } }, '清空数据')), line('删除站点', '同时删除站点设置与全部数据', h('button', { class: 'btn danger', onclick: async () => { if (await GI.confirm(`删除「${d.name}」？`, '站点设置与全部统计数据都会删除，无法恢复', { ok: '删除站点', danger: true })) { await GI.api.del(`sites/${S.site.pid}`); await GI.refreshSites(); S.site = null; location.hash = '#/sites'; toast('站点已删除'); } } }, '删除站点')))));
   }
   function dataTab(d) {
     const set = async b => { try { await GI.api.put('system', b); toast('已保存'); } catch (e) { toast(e.message, true); GI.reload(); } }, act = (b, p, msg) => async () => { b.disabled = true; try { const r = await GI.api.post(p); toast(r.message || msg); GI.reload(); } catch (e) { toast(e.message, true); } b.disabled = false; };
@@ -108,10 +135,78 @@
       sheet(cell(12, '爬虫目录', { right: h('div', { class: 'search-in' }, icon('search', 15), h('input', { class: 'input', type: 'search', placeholder: '搜索名称或厂商', 'aria-label': '搜索爬虫', oninput: e => draw(e.target.value.trim().toLowerCase()) })), sub: `共 ${d.list.length} 个标识；AI 与搜索引擎的标识逐一对照厂商公开文档，采集于 ${d.collectedAt}，未获证实的会识别但单独标注` }, box)));
       function draw(q) { const RK = { custom: -1, official: 0, secondary: 1, common: 2, unconfirmed: 3 }, AIP = ['training', 'search', 'user', 'agent', 'mixed']; box.replaceChildren(table([{ k: 'name', t: '名称', cell: r => h('b', { style: { 'font-weight': 500 } }, r.name) }, { k: 'vendor', t: '厂商' }, { k: 'purpose', t: '用途', cell: r => r.control ? tag('仅控制用途') : GI.purposeTag(r.purpose) }, { k: 'robots', t: '遵守 robots', cell: r => r.robots === true ? '声明遵守' : r.robots === false ? '可能不遵守' : h('span', { class: 'faint' }, '未说明') }, { k: 'verify', t: '核验方式', cell: r => r.verify || h('span', { class: 'faint' }, '无') }, { k: 'evidence', t: '依据', cell: r => { const e = ev[r.evidence] || ev.unconfirmed; return r.doc ? h('a', { href: r.doc, target: '_blank', rel: 'noopener noreferrer', title: r.doc }, tag(e[0], e[1])) : tag(e[0], e[1]); } }, { k: 'op', t: '', nosort: 1, r: 1, cell: r => r.evidence === 'custom' ? h('button', { class: 'btn small danger', onclick: async () => { await GI.api.del('bots/' + r.id); GI.reload(); } }, '删除') : '' }], d.list.filter(r => !q || (r.name + r.vendor).toLowerCase().includes(q)).map(r => ({ ...r, rank: (RK[r.evidence] ?? 2) * 2 + (AIP.includes(r.purpose) ? 0 : 1) })).sort((a, b) => a.rank - b.rank), { size: 25, em: '没有匹配的爬虫' })); }
   }
+  function usersTab(users) {
+    const add = h('button', { class: 'btn primary', onclick: () => userForm() }, icon('plus', 14), '新增用户');
+    const remove = async user => {
+      if (!await GI.confirm('删除用户？', `「${user.username}」会立即退出所有设备，站点与统计数据将保留。`, { ok: '删除用户', danger: true })) return;
+      await GI.api.del('users/' + user.id);
+      toast('用户已删除');
+      GI.reload();
+    };
+    const names = new Map(S.sites.map(s => [s.pid, s.name]));
+    const rows = [{ username: S.me, role: 'admin' }, ...users];
+    return sheet(cell(12, '用户列表', { right: add }, h('ul', { class: 'users' }, rows.map(user => {
+      const admin = user.role === 'admin', sites = user.sites || [];
+      const list = sites.slice(0, 3).map(pid => names.get(pid) || pid).join('、');
+      return h('li', { class: 'user-row' },
+        h('div', { class: 'user-name' }, h('b', user.username), tag(admin ? '系统管理员' : '站点管理员')),
+        h('span', { class: 'muted' }, admin ? '全部站点' : sites.length > 3 ? `${list} 等 ${sites.length} 个站点` : list || '未分配站点'),
+        admin ? null : h('div', { class: 'row' },
+          h('button', { class: 'btn small', onclick: () => userForm(user) }, '编辑'),
+          h('button', { class: 'btn small danger', onclick: () => remove(user) }, '删除')));
+    }))));
+  }
+
+  function userForm(user) {
+    const name = inp({ required: true, value: user?.username || '', readonly: !!user, maxlength: 64, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+    const pw = inp({ type: 'password', required: true, autocomplete: 'new-password', minlength: 8, placeholder: '至少 8 位' });
+    const reset = h('input', { type: 'checkbox', onchange: () => {
+      password.hidden = pw.disabled = !reset.checked;
+      if (reset.checked) pw.focus(); else pw.value = '';
+    } });
+    const password = field('user-password', user ? '新密码' : '初始密码', pw);
+    password.hidden = pw.disabled = !!user;
+    const count = h('span', { class: 'hint num', 'aria-live': 'polite' });
+    const save = h('button', { class: 'btn primary' }, user ? '保存' : '创建用户');
+    const selected = new Set(user?.sites || []);
+    const update = () => { count.textContent = `已选 ${selected.size} / ${S.sites.length}`; save.disabled = !selected.size; };
+    const items = S.sites.map(site => h('label', { class: 'site-choice' },
+      h('input', { type: 'checkbox', checked: selected.has(site.pid), value: site.pid, onchange: e => {
+        if (e.target.checked) selected.add(site.pid); else selected.delete(site.pid);
+        update();
+      } }),
+      h('span', site.name, h('small', { class: 'hint' }, site.domain))));
+    const empty = h('p', { class: 'muted', hidden: true }, '没有匹配的站点');
+    const search = S.sites.length > 6 ? inp({ type: 'search', placeholder: '搜索站点名称或域名', 'aria-label': '搜索站点', oninput: e => {
+      const q = e.target.value.trim().toLowerCase();
+      items.forEach(item => { item.hidden = !item.textContent.toLowerCase().includes(q); });
+      empty.hidden = items.some(item => !item.hidden);
+    } }) : null;
+    update();
+    const modal = GI.modal(user ? '编辑用户' : '新增用户', h('form', { class: 'user-form', onsubmit: submit(save, async () => {
+      if (!selected.size) throw new Error('请至少选择一个站点');
+      const body = { username: name.value.trim(), role: 'site_admin', sites: [...selected], previousSites: user?.sites };
+      if (!pw.disabled) body.password = pw.value;
+      if (user) await GI.api.put('users/' + user.id, body);
+      else await GI.api.post('users', body);
+      modal.close();
+      toast(user ? '用户已更新' : '用户已创建');
+      GI.reload();
+    }) },
+    field('user-name', '用户名', name),
+    user ? h('label', { class: 'row reset-password' }, reset, '重置密码') : null,
+    password,
+    h('div', { class: 'row user-role' }, h('span', { class: 'label' }, '角色'), tag('站点管理员')),
+    h('div', { class: 'field', role: 'group', 'aria-labelledby': 'user-sites' },
+      h('div', { class: 'row between' }, h('span', { class: 'label', id: 'user-sites' }, '可查看和设置的站点'), count),
+      search, h('div', { class: 'site-choices' }, items, empty)),
+    h('footer', h('button', { class: 'btn', type: 'button', onclick: () => modal.close() }, '取消'), save)));
+  }
+
   function accountTab(d) {
     const o = inp({ type: 'password', autocomplete: 'current-password', required: true }), n = inp({ type: 'password', autocomplete: 'new-password', minlength: 8, required: true }), b = h('button', { class: 'btn primary' }, '修改密码');
     return h('div', sheet(cell(6, '修改密码', {}, h('form', { onsubmit: submit(b, async () => { await GI.api.post('password', { old: o.value, next: n.value }); toast('密码已修改，其他设备需要重新登录'); GI.reload(); }) }, field('a-o', '当前密码', o), field('a-n', '新密码', n, '至少 8 位'), b)),
       cell(6, '登录设备', {}, d.sessions.map(x => h('div', { class: 'check', style: { 'grid-template-columns': 'minmax(0,1fr) auto' } }, h('div', h('b', x.device), h('p', `最近使用 ${F.ago(x.seen)}`)), x.current ? tag('当前设备', 'good') : h('button', { class: 'btn small danger', onclick: async () => { await GI.api.del('sessions/' + x.id); GI.reload(); } }, '退出'))))),
-    sheet(cell(12, '数据接口', { sub: '只读令牌，可用于把数据接到自己的看板；请求时放在 Authorization: Bearer 之后' }, d.token ? h('div', code(d.token), h('p', { class: 'hint', style: { 'margin-top': '10px' } }, '只显示这一次，请立即保存')) : line(d.hasToken ? '已创建令牌' : '还没有令牌', d.hasToken ? `创建于 ${F.ago(d.tokenAt)}，重新生成后旧令牌立即失效` : '生成后可读取全部站点的报表数据', h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { const r = await GI.api.post('token'); GI.modal('只读令牌', h('div', code(r.token), h('p', { class: 'hint', style: { 'margin-top': '10px' } }, '只显示这一次，请立即保存')), { onclose: GI.reload }); } }, d.hasToken ? '重新生成' : '生成令牌'), d.hasToken ? h('button', { class: 'btn danger', onclick: async () => { await GI.api.del('token'); GI.reload(); } }, '撤销') : null)))));
+    GI.isAdmin() && sheet(cell(12, '数据接口', { sub: '只读令牌，可用于把数据接到自己的看板；请求时放在 Authorization: Bearer 之后' }, d.token ? h('div', code(d.token), h('p', { class: 'hint', style: { 'margin-top': '10px' } }, '只显示这一次，请立即保存')) : line(d.hasToken ? '已创建令牌' : '还没有令牌', d.hasToken ? `创建于 ${F.ago(d.tokenAt)}，重新生成后旧令牌立即失效` : '生成后可读取全部站点的报表数据', h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { const r = await GI.api.post('token'); GI.modal('只读令牌', h('div', code(r.token), h('p', { class: 'hint', style: { 'margin-top': '10px' } }, '只显示这一次，请立即保存')), { onclose: GI.reload }); } }, d.hasToken ? '重新生成' : '生成令牌'), d.hasToken ? h('button', { class: 'btn danger', onclick: async () => { await GI.api.del('token'); GI.reload(); } }, '撤销') : null)))));
   }
 })();

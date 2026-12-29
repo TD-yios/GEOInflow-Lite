@@ -123,6 +123,14 @@ done
 
 **已有 Nginx 或宝塔配置需手动更新**。升级程序不会改写站点配置。对照新版示例补上 `^~`，检查并重载 Nginx，再用上面的命令验证。
 
+## 分配站点权限
+
+系统管理员用 `admin` 和原密码登录。进入任一站点，打开左下角的「系统设置 → 用户管理」，点击「新增用户」。填写用户名和至少 8 位的初始密码，勾选一个或多个站点，点击「创建用户」。
+
+新用户的角色是「站点管理员」，可以查看所选站点的报表和访问明细、修改站点设置、管理目标与漏斗，也能在「账户与安全」修改自己的密码。域名、日志接入、公开分享和站点增删由系统管理员管理。新增站点后需要单独授权。
+
+在用户列表点击「编辑」可以调整站点授权或重置密码。重置密码和删除用户都会让该用户的所有设备退出登录。删除用户会保留站点和统计数据。
+
 ## 接入网站
 
 后台的「数据接入」页会给出填好的代码。
@@ -194,7 +202,7 @@ node geoinflow.mjs admin titles-update --site SITE_ID --input titles.json --appl
 | 操作 | 方法 |
 |---|---|
 | 备份 | 「系统设置 · 数据」下载核心数据库。完整备份请停止服务后复制整个数据目录 |
-| 忘记密码 | `node geoinflow.mjs reset-password --data 数据目录`，服务运行时也可以执行。Docker 用 `docker compose exec geoinflow node geoinflow.mjs reset-password` |
+| 忘记系统管理员密码 | `node geoinflow.mjs reset-password --data 数据目录`，服务运行时也可以执行。Docker 用 `docker compose exec geoinflow node geoinflow.mjs reset-password` |
 | 数据目录 | 直接运行是 `./data`，系统服务是 `/var/lib/geoinflow`，Docker 是 `geoinflow-data` 卷 |
 | 导入大日志 | 先停止服务，再执行 `node geoinflow.mjs import 日志文件 --site 站点编号`。Docker 见下方 |
 | 检查是否正常 | 访问 `/healthz`，返回 `ok` |

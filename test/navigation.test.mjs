@@ -24,7 +24,7 @@ function dashboard() {
     title, load: async () => title, render: value => h('article', value)
   }]));
   const GI = {
-    h, pages, icon: h, logo: h, sheet: (...rows) => h('div', {}, ...rows), empty: h,
+    h, pages, icon: h, logo: h, toast() {}, sheet: (...rows) => h('div', {}, ...rows), empty: h,
     keepFocus: (_, run) => run(), closePop() {}, closeLayers() {}, mock: async () => ({})
   };
   const env = {
@@ -98,4 +98,33 @@ test('分享链接快速切换，晚返回的旧站点信息不能覆盖新请�
   a.resolve({ site: { pid: 'a' } }); await first;
   assert.equal(GI.state.site.pid, 'b');
   assert.ok(view().children[0] === report);
+});
+
+test('撤销当前站点后，终止旧页面渲染并返回站点列表', async () => {
+  const { GI, env, go, pages } = dashboard();
+  Object.assign(GI.state, { me: 'editor', role: 'site_admin' });
+  await go('settings');
+  GI.mock = null;
+  env.fetch = async () => ({ ok: false, status: 403, headers: { get: () => 'application/json' }, json: async () => ({ error: '没有此站点的访问权限' }) });
+  pages.overview.load = () => GI.api.get('r/overview?site=a');
+  await go('overview');
+  assert.equal(env.location.hash, '#/sites');
+  assert.equal(GI.state.site, null);
+  assert.equal(GI.state.sites.length, 0);
+});
+
+test('旧站点延迟返回的权限错误不会打断当前站点编辑', async () => {
+  const { GI, env, go, view } = dashboard(), late = Promise.withResolvers();
+  Object.assign(GI.state, { me: 'editor', role: 'site_admin' });
+  await go('overview');
+  GI.mock = null;
+  env.fetch = () => late.promise;
+  const pending = GI.api.get('r/overview?site=a');
+  await go('settings', 'b');
+  const form = view();
+  late.resolve({ ok: false, status: 403, headers: { get: () => 'application/json' }, json: async () => ({ error: '权限已变更' }) });
+  await assert.rejects(pending, { code: 403 });
+  assert.equal(env.location.hash, '#/s/b/settings');
+  assert.equal(GI.state.site.pid, 'b');
+  assert.equal(view(), form);
 });

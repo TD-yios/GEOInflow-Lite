@@ -56,7 +56,19 @@ export class Maintainer {
   }
   async restore(name) {
     const m = +/^raw-(\d{6})$/.exec(name || '')?.[1]; if (!m) throw Object.assign(new Error('归档名称不正确'), { status: 400 }); const src = path.join(this.arch, `raw-${m}.db.zst`), f = rawFile(this.store.dir, m); if (!fs.existsSync(src)) throw Object.assign(new Error('归档文件不存在'), { status: 404 }); if (fs.existsSync(f)) return '这个月的明细已经在线';
-    await pipeline(fs.createReadStream(src), zlib.createZstdDecompress(), fs.createWriteStream(f + '.tmp', { mode: 0o600 })); fs.renameSync(f + '.tmp', f); this.store.setKv('restored', { ...this.store.kv('restored', {}), [m]: Date.now() + 7 * 864e5 }); for (const id of this.engine.sites.keys()) this.engine.bump(id); return `${Math.floor(m / 100)} 年 ${m % 100} 月的明细已恢复，7 天后自动移回归档`;
+    await pipeline(fs.createReadStream(src), zlib.createZstdDecompress(), fs.createWriteStream(f + '.tmp', { mode: 0o600 }));
+    // 旧版删除的编号可能被新站复用。只清理临时副本，保留原归档。
+    const skip = [...this.engine.sites.values()].filter(s => this.store.kv('priorArchives:' + s.pid, []).includes('raw-' + m));
+    if (skip.length) {
+      const db = new DatabaseSync(f + '.tmp');
+      try {
+        for (const table of ['visit', 'pv', 'ev', 'hit']) {
+          const del = db.prepare(`DELETE FROM ${table} WHERE site=?`);
+          for (const site of skip) del.run(site.id);
+        }
+      } finally { db.close(); }
+    }
+    fs.renameSync(f + '.tmp', f); this.store.setKv('restored', { ...this.store.kv('restored', {}), [m]: Date.now() + 7 * 864e5 }); for (const id of this.engine.sites.keys()) this.engine.bump(id); return `${Math.floor(m / 100)} 年 ${m % 100} 月的明细已恢复，7 天后自动移回归档`;
   }
   async backup() { this.engine.flush(); const f = path.join(this.store.dir, `backup-${Date.now()}.tmp`); await this.query.ask({ type: 'backup', file: f }); return f; }
 }

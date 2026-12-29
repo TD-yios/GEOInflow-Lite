@@ -1,6 +1,8 @@
 /* 原型数据层模拟后台接口，浏览时无需启动服务。 */
 (() => {
   const GI = window.GI;
+  let userId = 1;
+  const users = [{ id: userId, username: '青禾运营', role: 'site_admin', sites: ['demo', 'blog'] }];
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, ri = (a, b) => Math.round(a + rnd() * (b - a));
   const site = { pid: 'demo', name: '青禾照明官网', domain: 'qinghe-light.example', timezone: 'Asia/Shanghai' }, site2 = { pid: 'blog', name: '灯光笔记', domain: 'notes.example', timezone: 'Asia/Shanghai' };
   const PAGES = [['/', '青禾照明 | 商业与家居照明'], ['/products/track-light', '磁吸轨道灯系列'], ['/guide/color-temperature', '色温怎么选：2700K 到 6500K 的区别'], ['/products/downlight', '防眩筒灯系列'], ['/guide/living-room', '客厅无主灯设计指南'], ['/cases/coffee-shop', '案例：社区咖啡馆照明改造'], ['/guide/cri', '显色指数 Ra 与 R9 是什么'], ['/contact', '联系我们'], ['/guide/dimming', '调光方式对比：0-10V、DALI 与可控硅'], ['/about', '关于青禾'], ['/products/linear', '线性灯系列'], ['/faq', '常见问题'], ['/guide/kitchen', '厨房照明的照度标准'], ['/news/2026-expo', '2026 光亚展参展信息'], ['/cases/gallery', '案例：小型美术馆轨道照明']];
@@ -45,15 +47,32 @@
     hits: () => ({ connected: true, next: '1', bots: bots.map(b => ({ id: b.id, name: b.name })), rows: Array.from({ length: 40 }, (_, i) => { const b = bots[ri(0, 13)]; return { ts: now - i * 52e3, bot: b.name, purpose: b.purpose, path: PAGES[ri(0, 14)][0], status: rnd() > .92 ? 404 : rnd() > .9 ? 304 : 200, bytes: ri(8000, 60000), ms: ri(12, 240), verify: b.verify, ip: `20.171.207.${ri(1, 250)}` }; }) })
   };
   const A = {
-    me: () => ({ user: 'admin', version: '1.1.2' }), sites: () => [site, site2], login: () => ({}), logout: () => ({}),
+    me: () => ({ user: 'admin', role: 'admin', version: '1.1.2' }), sites: () => [site, site2], login: () => ({}), logout: () => ({}),
     'sites/summary': () => [{ ...site, uv: sum(uv), pv: sum(pv), ai: sum(ai), aiRef: sum(aiRef), up: uv, down: ai }, { ...site2, uv: 812, pv: 1730, ai: 2210, aiRef: 38, up: ser(110, .4), down: ser(300, .6) }],
     'sites/demo/install': () => ({ snippet: '<script defer src="https://stats.example.com/t.js?s=demo"></script>', scriptSize: 1610, tracker: { last: now - 4e4 }, logs: { last: now - 9e4 }, found: ['/www/wwwlogs/qinghe-light.example.log', '/var/log/nginx/access.log'], sources: [{ id: 1, name: '/www/wwwlogs/qinghe-light.example.log', format: 'combined', lines: 182044, bad: 3, last: now - 9e4 }], agent: "curl -fsSL 'https://stats.example.com/agent.sh' | sh -s -- \\\n  --key gi_demo_key --log /var/log/nginx/access.log", worker: 'export default {\n  async fetch(req, env, ctx) {\n    const res = await fetch(req);\n    // …\n    return res;\n  }\n}', php: "<?php\nrequire __DIR__ . '/geoinflow.php';" }),
     'sites/demo': () => ({ ...site, persist: true, humanFromLog: false, dnt: true, keepQuery: [], exclude: ['/admin/*'], share: null }),
     'sites/demo/goals': () => ({ goals: [], rebuilding: false }),
     system: () => ({ version: '1.1.2', node: '24.23.0', sqlite: '3.54.1', uptime: 864e3, memory: 88e6, dir: '/opt/geoinflow-lite/data', written: 1840221, pending: 12, cacheHit: .86, maintained: now - 5 * 36e5, storage: { rollup: 14e6, hot: 62e6, cold: 9e6 }, settings: { rawDays: 90, archiveMonths: 12, autoRanges: true }, archives: [{ name: 'raw-202608', size: 4.6e6 }, { name: 'raw-202607', size: 4.4e6 }], ranges: { count: 1482, at: now - 8 * 36e5 }, geo: { region: true, name: 'ip2region', v4: true, v6: true } }),
     bots: () => ({ collectedAt: '2026-12-23', list: bots.map(b => ({ id: b.id, name: b.name, vendor: b.vendor, purpose: b.purpose, robots: b.id % 3 ? true : null, verify: b.verify === 'none' ? '' : '官方 IP 段', evidence: b.id === 8 ? 'secondary' : 'official', doc: 'https://example.com/' })) }),
+    users: () => users,
     account: () => ({ sessions: [{ id: 1, device: 'Chrome · macOS', seen: now, current: true }, { id: 2, device: 'Safari · iOS', seen: now - 2 * 864e5 }], hasToken: false }),
     audit: () => ({ at: now - 2 * 36e5, robotsFound: true, sitemapUrl: 'https://qinghe-light.example/sitemap.xml', items: [{ level: 'bad', title: 'robots.txt 拒绝了 PerplexityBot', detail: 'Perplexity 的搜索索引爬虫无法读取内容，页面很可能不会出现在它的回答来源中' }, { level: 'warn', title: '4.8% 的 AI 请求得到 4xx', detail: '主要是 /products/old-series，建议设置 301 跳转到新页面', page: 'crawled' }, { level: 'warn', title: '没有 llms.txt', detail: '这是社区提案，不是标准，主流厂商尚未承诺读取；内容较多的站点可以考虑添加' }, { level: 'ok', title: '站点地图可访问', detail: '包含 141 个页面' }, { level: 'ok', title: '首页正文不依赖脚本', detail: '关闭 JavaScript 后仍能读到 1,820 个字' }], robots: bots.map((b, i) => ({ name: b.name, vendor: b.vendor, purpose: b.purpose, allowed: b.name !== 'PerplexityBot', hits: b.hits, viol: i === 2 ? 14 : 0 })) })
   };
-  GI.mock = async (m, path) => { const [p, q] = path.split('?'), k = p.replace(/^sites\/blog/, 'sites/demo'); await new Promise(r => setTimeout(r, 60)); if (m === 'GET') { const f = k.startsWith('r/') ? R[k.slice(2)] : A[k]; if (f) return structuredClone(f(new URLSearchParams(q))); throw new Error('原型未包含 ' + p); } return { pid: 'demo', message: '原型演示，未实际执行', ok: true, token: 'gi_demo_token', count: 141 }; };
+  GI.mock = async (m, path, data) => {
+    const [p, q] = path.split('?'), k = p.replace(/^sites\/blog/, 'sites/demo');
+    await new Promise(r => setTimeout(r, 60));
+    // 只演示用户和站点的关联，刷新后恢复样例，不保留密码。
+    if (k === 'users' && m === 'POST') {
+      if (['admin', ...users.map(u => u.username.toLowerCase())].includes(data.username.toLowerCase())) throw new Error('用户名已存在');
+      users.push({ id: ++userId, username: data.username, role: data.role, sites: data.sites });
+      return { id: userId };
+    }
+    if (k.startsWith('users/')) {
+      const index = users.findIndex(u => 'users/' + u.id === k);
+      if (index < 0) throw new Error('用户不存在');
+      if (m === 'PUT') users[index].sites = data.sites;
+      if (m === 'DELETE') users.splice(index, 1);
+      return { ok: true };
+    }
+    if (m === 'GET') { const f = k.startsWith('r/') ? R[k.slice(2)] : A[k]; if (f) return structuredClone(f(new URLSearchParams(q))); throw new Error('原型未包含 ' + p); } return { pid: 'demo', message: '原型演示，未实际执行', ok: true, token: 'gi_demo_token', count: 141 }; };
 })();
