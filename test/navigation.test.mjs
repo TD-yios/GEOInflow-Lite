@@ -39,6 +39,24 @@ function dashboard() {
   return { GI, env, go, pages, view: () => main().children.find(el => el.className === 'view'), title: () => main().children[0].children[1].textContent };
 }
 
+test('站点排序按账号恢复，只排列当前可见站点，新增站点依次放在末尾', () => {
+  const { GI, env } = dashboard(), saved = new Map();
+  env.localStorage = { getItem: k => saved.get(k), setItem: (k, v) => saved.set(k, v) };
+  const sites = ['a', 'b', 'c', 'd'].map(pid => ({ pid }));
+  const order = () => GI.orderedSites(sites).map(s => s.pid).join('');
+  assert.equal(order(), 'abcd');
+  GI.saveSiteOrder(['c', 'removed', 'a']);
+  assert.equal(order(), 'cabd');
+  GI.state.me = 'editor';
+  assert.equal(order(), 'abcd');
+  GI.saveSiteOrder(['b', 'a']);
+  assert.equal(order(), 'bacd');
+  GI.state.me = 'admin';
+  assert.equal(order(), 'cabd');
+  env.localStorage.getItem = () => '{';
+  assert.equal(order(), 'abcd');
+});
+
 test('切页保留标题、内容和滚动位置，只有最后一次请求能提交', async () => {
   const { GI, go, pages, view, title, env } = dashboard();
   await go('overview');

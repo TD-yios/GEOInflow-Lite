@@ -102,13 +102,27 @@
     if (GI.pages[page]?.title) chrome(GI.pages[page]);
   }
 
+  // 首页和站点切换器共用本机偏好。只排列接口返回的站点，新站点按原顺序排在末尾。
+  const orderKey = () => `gi-site-order:${base}:${S.me}`;
+  GI.orderedSites = sites => {
+    let order;
+    try { order = JSON.parse(localStorage.getItem(orderKey())); } catch { return sites; }
+    if (!Array.isArray(order)) return sites;
+    const rank = new Map(order.map((pid, i) => [pid, i]));
+    return [...sites].sort((a, b) => (rank.get(a.pid) ?? order.length) - (rank.get(b.pid) ?? order.length));
+  };
+  GI.saveSiteOrder = pids => {
+    try { localStorage.setItem(orderKey(), JSON.stringify(pids)); }
+    catch { toast('浏览器未能保存站点顺序，刷新后将恢复原顺序', true); }
+  };
+
   async function siteMenu(btn) {
     if (S.role === 'site_admin') {
       await GI.refreshSites();
       if (!btn.isConnected) return;
       if (!S.sites.some(s => s.pid === S.site.pid)) return leavePage('#/sites');
     }
-    pop(btn, h('div', S.sites.map(x => h('a', { class: 'opt', href: url(cur === 'install' ? 'overview' : cur, { site: x.pid, filters: [] }), onclick: closePop }, h('span', h('span', { style: { display: 'block' } }, x.name), h('span', { class: 'faint', style: { 'font-size': '12px' } }, x.domain)), x.pid === S.site.pid ? icon('check') : null)), h('hr'), h('a', { class: 'opt', href: '#/sites', onclick: closePop }, '全部站点'), GI.isAdmin() ? h('button', { class: 'opt', onclick: () => { closePop(); GI.addSite(); } }, icon('plus'), '添加站点') : null));
+    pop(btn, h('div', GI.orderedSites(S.sites).map(x => h('a', { class: 'opt', href: url(cur === 'install' ? 'overview' : cur, { site: x.pid, filters: [] }), onclick: closePop }, h('span', h('span', { style: { display: 'block' } }, x.name), h('span', { class: 'faint', style: { 'font-size': '12px' } }, x.domain)), x.pid === S.site.pid ? icon('check') : null)), h('hr'), h('a', { class: 'opt', href: '#/sites', onclick: closePop }, '全部站点'), GI.isAdmin() ? h('button', { class: 'opt', onclick: () => { closePop(); GI.addSite(); } }, icon('plus'), '添加站点') : null));
   }
   GI.footer = () => h('footer', { class: 'app-footer' },
     h('span', `© ${new Date().getFullYear()} GEOInflow Lite`),

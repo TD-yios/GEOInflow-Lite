@@ -363,10 +363,20 @@ tr.row-detail > td { padding: 0; background: var(--sunken); white-space: normal;
 .gate-form .btn.primary { width: 100%; height: 40px; }
 
 /* —— 站点列表 —— */
-.site-row { display: grid; grid-template-columns: minmax(170px, 1.2fr) minmax(160px, 2fr) repeat(4, minmax(76px, .7fr)) 28px; gap: 16px; align-items: center; padding: 14px 20px; background: var(--surface); grid-column: span 12; }
-a.site-row:hover { background: var(--hover); }
+.site-item { display: flex; align-items: center; grid-column: span 12; background: var(--surface); scroll-margin-top: 68px; }
+.site-row { flex: 1; display: grid; grid-template-columns: minmax(170px, 1.2fr) minmax(160px, 2fr) repeat(4, minmax(76px, .7fr)) 16px; gap: 16px; align-items: center; padding: 14px 0 14px 20px; }
+.site-row:only-child { padding-right: 32px; }
+.site-row:focus-visible { outline-offset: -3px; }
+.site-row .ell { display: block; }
 .site-row b { font-weight: 600; }
 .site-row .r b { font-size: 16px; }
+.site-grip { flex: none; height: 36px; margin-right: 4px; cursor: grab; color: var(--ink-3); touch-action: none; user-select: none; -webkit-touch-callout: none; }
+.site-grip svg { stroke-width: 2.1; }
+.site-grip:active { cursor: grabbing; background: var(--hover); transform: scale(.94); }
+@media (hover: hover) { .site-item:has(.site-row:hover) { background: var(--hover); } }
+.sheet:has(.dragging) { overflow-anchor: none; cursor: grabbing; user-select: none; }
+.site-item.dragging { z-index: 1; box-shadow: var(--shadow); background: var(--sunken); }
+.dragging .site-grip { color: var(--ink); }
 
 /* —— 实时 —— */
 .live-big { font-size: 60px; font-weight: 640; letter-spacing: -.04em; line-height: 1; }
@@ -469,7 +479,7 @@ button.geo-tile:hover, button.geo-tile:focus-visible { outline: 2px solid var(--
 @media (max-width: 1180px) {
   .c3 { grid-column: span 6; } .c4, .c5, .c6, .c7, .c8, .c9 { grid-column: span 12; }
   .cell.c4.keep, .cell.c6.keep { grid-column: span 6; }
-  .site-row { grid-template-columns: minmax(140px, 1fr) repeat(4, minmax(64px, .7fr)) 24px; }
+  .site-row { grid-template-columns: minmax(140px, 1fr) repeat(4, minmax(64px, .7fr)) 16px; }
   .site-row .chart { display: none; }
 }
 @media (min-width: 861px) { .dialog .c4 { grid-column: span 4; } .dialog .c5 { grid-column: span 5; } .dialog .c7 { grid-column: span 7; } .dialog .c8 { grid-column: span 8; } } /* 弹窗够宽，不随整页一起变成单栏 */
@@ -496,7 +506,9 @@ button.geo-tile:hover, button.geo-tile:focus-visible { outline: 2px solid var(--
   .top .cmp-btn { min-width: calc(7em + 33px); }
   .scrim { padding: 12px; }
   .dialog > header { padding: 12px 10px 10px 16px; } .dialog > header + * { padding: 16px; }
-  .site-row { grid-template-columns: minmax(0, 1fr) auto auto; padding: 13px 16px; }
+  .site-row { grid-template-columns: minmax(0, 1fr) auto auto; padding: 13px 6px 13px 16px; gap: 10px; }
+  .site-row:only-child { padding-right: 16px; }
+  .site-grip { width: 40px; height: 44px; margin-right: 2px; }
   .site-row .opt { display: none; }
   .feed li { grid-template-columns: 54px auto minmax(0, 1fr); row-gap: 3px; } .feed li > :nth-child(3) { grid-area: 1 / 2 / 2 / -1; } .feed li > :nth-child(2) { grid-area: 2 / 2; } .feed li > :nth-child(4) { grid-area: 2 / 3; text-align: left; }
   .input, select.input { font-size: 16px; }

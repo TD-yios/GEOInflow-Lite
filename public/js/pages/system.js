@@ -30,6 +30,95 @@
   };
 
   /* —— 站点列表 —— */
+  function siteSheet(sites) {
+    const status = h('span', { class: 'sr', role: 'status' });
+    const list = sheet(...sites.map(x => h('div', { class: 'site-item', 'data-pid': x.pid },
+      h('a', { class: 'site-row', href: `#/s/${x.pid}/overview?r=${GI.OVERVIEW_RANGE}&c=1` },
+        h('div', h('b', { class: 'ell' }, x.name), h('span', { class: 'ell faint', title: x.domain }, x.domain)),
+        C.sparkFlow(x.up, x.down),
+        [['访客', x.uv, 1], ['浏览量', x.pv], ['AI 抓取', x.ai, 1], ['AI 引荐', x.aiRef]].map(([t, v, keep]) =>
+          h('div', { class: 'r ' + (keep ? '' : 'opt') }, h('b', F.n(v)), h('div', { class: 'faint', style: { 'font-size': '12.5px' } }, t))),
+        h('span', { class: 'opt faint' }, icon('right'))),
+      sites.length > 1 ? h('button', {
+        class: 'icon-btn site-grip', type: 'button', title: '拖动排序，或按上下方向键移动',
+        'aria-label': `调整${x.name}的顺序`, 'aria-keyshortcuts': 'ArrowUp ArrowDown',
+        onpointerdown: start, onkeydown: byKey
+      }, icon('grip', 18)) : null)));
+    const rows = list.children, index = row => [...rows].indexOf(row);
+    let dragging = false;
+    function move(from, to) {
+      list.insertBefore(rows[from], from < to ? rows[to].nextSibling : rows[to]);
+    }
+    function save(to) {
+      GI.saveSiteOrder(Array.from(rows, row => row.dataset.pid));
+      rows[to].scrollIntoView({ block: 'nearest' });
+      status.textContent = `${rows[to].querySelector('b').textContent}已移至第 ${to + 1} 位，共 ${rows.length} 个站点`;
+    }
+    function byKey(e) {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      const grip = e.currentTarget, from = index(grip.parentElement), to = from + (e.key === 'ArrowUp' ? -1 : 1);
+      if (dragging || !rows[to]) return;
+      move(from, to);
+      grip.focus({ preventScroll: true });
+      save(to);
+    }
+    function start(e) {
+      if (dragging || !e.isPrimary || e.button !== 0) return;
+      e.preventDefault();
+      const row = e.currentTarget.parentElement, from = index(row), startY = e.clientY + scrollY;
+      const step = rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top;
+      const edge = list.closest('main').querySelector('.top').offsetHeight;
+      const events = new AbortController(), opts = { signal: events.signal };
+      let y = e.clientY, to = from, frame, moved = false;
+      // 指针由列表捕获，移动行节点时仍能收到松开和取消事件。
+      list.setPointerCapture(e.pointerId);
+      dragging = true;
+      function preview() {
+        if (!list.isConnected) return finish(false);
+        const dy = Math.max(-from * step, Math.min((rows.length - 1 - from) * step, y + scrollY - startY));
+        const next = from + Math.round(dy / step);
+        if (next !== to) { move(to, next); to = next; }
+        row.style.transform = `translateY(${dy - (to - from) * step}px)`;
+        // 边缘自动滚动和手动滚轮都由 scroll 事件更新落点。
+        const overflow = Math.min(0, y - edge - 40) || Math.max(0, y - innerHeight + 40);
+        cancelAnimationFrame(frame);
+        if (overflow) frame = requestAnimationFrame(() => scrollBy(0, Math.max(-14, Math.min(14, overflow))));
+      }
+      function finish(commit) {
+        events.abort();
+        cancelAnimationFrame(frame);
+        dragging = false;
+        if (list.hasPointerCapture(e.pointerId)) list.releasePointerCapture(e.pointerId);
+        row.classList.remove('dragging');
+        row.style.transform = '';
+        if (to !== from) {
+          if (commit) save(to);
+          else move(to, from);
+        }
+      }
+      list.addEventListener('pointermove', p => {
+        if (p.pointerId !== e.pointerId) return;
+        if (!moved) {
+          if (Math.abs(p.clientY - e.clientY) < 4) return;
+          moved = true;
+          row.classList.add('dragging');
+          window.addEventListener('scroll', preview, opts);
+        }
+        y = p.clientY;
+        preview();
+      }, opts);
+      list.addEventListener('pointerup', p => { if (p.pointerId === e.pointerId) finish(true); }, opts);
+      const cancel = p => { if (p.pointerId === e.pointerId) finish(false); };
+      list.addEventListener('pointercancel', cancel, opts);
+      list.addEventListener('lostpointercapture', cancel, opts);
+      window.addEventListener('hashchange', () => finish(false), opts);
+      window.addEventListener('keydown', k => { if (k.key === 'Escape') finish(false); }, opts);
+      window.addEventListener('blur', () => finish(false), opts);
+    }
+    return h('div', list, status);
+  }
+
   GI.sitesPage = async root => {
     const list = h('div', GI.loading()), admin = GI.isAdmin();
     root.replaceChildren(h('main', { class: 'main', style: { 'max-width': '1180px' } },
@@ -45,7 +134,8 @@
       if (!d.length) return list.replaceChildren(sheet(h('div', { class: 'cell' }, admin
         ? empty('还没有站点', '添加网站后，几分钟内就能看到第一批访问', h('button', { class: 'btn primary', onclick: () => GI.addSite() }, '添加站点'))
         : empty('暂无可访问的站点', '请联系系统管理员分配站点'))));
-      list.replaceChildren(h('p', { class: 'muted', style: { margin: '-10px 0 16px', 'font-size': '13.5px' } }, '最近 7 天，水线之上是人类访客，之下是 AI 抓取'), sheet(...d.map(x => h('a', { class: 'site-row', href: `#/s/${x.pid}/overview?r=${GI.OVERVIEW_RANGE}&c=1` }, h('div', h('b', { class: 'ell', style: { display: 'block' } }, x.name), h('span', { class: 'faint' }, x.domain)), C.sparkFlow(x.up, x.down), ...[['访客', x.uv, 1], ['浏览量', x.pv], ['AI 抓取', x.ai, 1], ['AI 引荐', x.aiRef]].map(([t, v, keep]) => h('div', { class: 'r ' + (keep ? '' : 'opt') }, h('b', F.n(v)), h('div', { class: 'faint', style: { 'font-size': '12.5px' } }, t))), h('span', { class: 'opt faint' }, icon('right'))))));
+      list.replaceChildren(h('p', { class: 'muted', style: { margin: '-10px 0 16px', 'font-size': '13.5px' } },
+        '最近 7 天，水线之上是人类访客，之下是 AI 抓取'), siteSheet(GI.orderedSites(d)));
     } catch (e) { list.replaceChildren(empty('没有读取到站点', e.message)); }
   };
   GI.addSite = () => {
