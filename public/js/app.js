@@ -27,7 +27,7 @@
   async function call(method, path, body, raw) {
     if (GI.mock) return GI.mock(method, path, body);
     const share = S.share, version = accountVersion, pid = S.site?.pid;
-    const r = await fetch(base + 'api/' + path + (share ? (path.includes('?') ? '&' : '?') + 'share=' + encodeURIComponent(share) : ''), { method, credentials: 'same-origin', headers: { 'X-GI': '1', ...(body && !raw ? { 'Content-Type': 'application/json' } : {}) }, body: raw ? body : body ? JSON.stringify(body) : undefined });
+    const r = await fetch(base + 'api/' + path + (share ? (path.includes('?') ? '&' : '?') + 'share=' + encodeURIComponent(share) : ''), { method, credentials: 'same-origin', keepalive: path === 'account/site-order', headers: { 'X-GI': '1', ...(body && !raw ? { 'Content-Type': 'application/json' } : {}) }, body: raw ? body : body ? JSON.stringify(body) : undefined });
     const j = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
     if (version !== accountVersion || S.share !== share) throw Object.assign(new Error('登录状态已改变'), { code: 401 });
     if (!share && r.status === 401) { remember(); leavePage('#/login'); }
@@ -102,27 +102,52 @@
     if (GI.pages[page]?.title) chrome(GI.pages[page]);
   }
 
-  // 首页和站点切换器共用本机偏好。只排列接口返回的站点，新站点按原顺序排在末尾。
-  const orderKey = () => `gi-site-order:${base}:${S.me}`;
-  GI.orderedSites = sites => {
+  // 旧版按用户名保存在浏览器。只提交仍然可见的站点，由服务端决定是否首次导入。
+  async function importSiteOrder(username, sites) {
+    const key = `gi-site-order:${base}:${username}`;
     let order;
-    try { order = JSON.parse(localStorage.getItem(orderKey())); } catch { return sites; }
-    if (!Array.isArray(order)) return sites;
+    try { order = JSON.parse(localStorage.getItem(key)); } catch { return sites; }
+    if (!Array.isArray(order) || !order.length || order.length > 200 || order.some(p => typeof p !== 'string')) return sites;
     const rank = new Map(order.map((pid, i) => [pid, i]));
-    return [...sites].sort((a, b) => (rank.get(a.pid) ?? order.length) - (rank.get(b.pid) ?? order.length));
+    if (rank.size !== order.length || !sites.some(s => rank.has(s.pid))) return sites;
+    const pids = sites.map(s => s.pid).sort((a, b) => (rank.get(a) ?? order.length) - (rank.get(b) ?? order.length));
+    try {
+      const saved = await GI.api.put('account/site-order', { username, sites: pids, importOnly: true });
+      try { localStorage.removeItem(key); } catch { /* 服务端已有顺序 */ }
+      return saved;
+    } catch (e) {
+      if (e.code === 401) throw e;
+      toast('旧站点顺序未同步，刷新后会重试', true);
+      return sites;
+    }
+  }
+  // 连续按方向键时，上一笔写完再提交最新顺序。离开账号后取消尚未发出的写入。
+  let orderWrite = Promise.resolve();
+  GI.saveSiteOrder = (sites, list) => {
+    const version = accountVersion, username = S.me;
+    const current = () => version === accountVersion && username === S.me && !S.share;
+    const save = orderWrite.then(async () => {
+      if (!current() || orderWrite !== save) return;
+      const saved = await GI.api.put('account/site-order', { username, sites });
+      if (current()) S.sites = saved;
+    }).catch(e => {
+      if (!current() || orderWrite !== save || e.code === 401) return;
+      toast(e.code === 409 ? e.message : '站点顺序未保存，请重试', true);
+      if (list.isConnected) GI.route();
+    });
+    return orderWrite = save;
   };
-  GI.saveSiteOrder = pids => {
-    try { localStorage.setItem(orderKey(), JSON.stringify(pids)); }
-    catch { toast('浏览器未能保存站点顺序，刷新后将恢复原顺序', true); }
+  GI.loadSites = async (path = 'sites') => {
+    await orderWrite;
+    return GI.api.get(path);
   };
 
   async function siteMenu(btn) {
-    if (S.role === 'site_admin') {
-      await GI.refreshSites();
-      if (!btn.isConnected) return;
-      if (!S.sites.some(s => s.pid === S.site.pid)) return leavePage('#/sites');
-    }
-    pop(btn, h('div', GI.orderedSites(S.sites).map(x => h('a', { class: 'opt', href: url(cur === 'install' ? 'overview' : cur, { site: x.pid, filters: [] }), onclick: closePop }, h('span', h('span', { style: { display: 'block' } }, x.name), h('span', { class: 'faint', style: { 'font-size': '12px' } }, x.domain)), x.pid === S.site.pid ? icon('check') : null)), h('hr'), h('a', { class: 'opt', href: '#/sites', onclick: closePop }, '全部站点'), GI.isAdmin() ? h('button', { class: 'opt', onclick: () => { closePop(); GI.addSite(); } }, icon('plus'), '添加站点') : null));
+    try { await GI.refreshSites(); }
+    catch (e) { if (btn.isConnected) toast('读取站点失败，请重试', true); return; }
+    if (!btn.isConnected) return;
+    if (!S.sites.some(s => s.pid === S.site.pid)) return leavePage('#/sites');
+    pop(btn, h('div', S.sites.map(x => h('a', { class: 'opt', href: url(cur === 'install' ? 'overview' : cur, { site: x.pid, filters: [] }), onclick: closePop }, h('span', h('span', { style: { display: 'block' } }, x.name), h('span', { class: 'faint', style: { 'font-size': '12px' } }, x.domain)), x.pid === S.site.pid ? icon('check') : null)), h('hr'), h('a', { class: 'opt', href: '#/sites', onclick: closePop }, '全部站点'), GI.isAdmin() ? h('button', { class: 'opt', onclick: () => { closePop(); GI.addSite(); } }, icon('plus'), '添加站点') : null));
   }
   GI.footer = () => h('footer', { class: 'app-footer' },
     h('span', `© ${new Date().getFullYear()} GEOInflow Lite`),
@@ -241,7 +266,8 @@
         const m = await GI.api.get('me'); if (my !== seq) return;
         if (m.setup) return GI.gate.setup(root, m);
         if (!m.user) { remember(); return GI.gate.login(root, m); }
-        const sites = await GI.api.get('sites'); if (my !== seq) return;
+        let sites = await GI.loadSites(); if (my !== seq) return;
+        sites = await importSiteOrder(m.user, sites); if (my !== seq) return;
         S.me = m.user; S.role = m.role; S.version = m.version; S.sites = sites;
       }
       if (seg[0] === 'login') return S.me ? (location.hash = '#/sites') : GI.gate.login(root, {});
@@ -254,7 +280,7 @@
       document.title = '全部站点 · GEOInflow Lite'; GI.sitesPage(root);
     } catch (e) { if (my !== seq || e.code === 401) return; if (S.share) { S.site = null; document.title = 'GEOInflow Lite'; } root.replaceChildren(h('div', { class: 'main' }, GI.empty(S.share ? '这个分享链接已失效' : '暂时连不上统计服务', e.message, h('button', { class: 'btn', onclick: route }, '重试')), GI.footer())); }
   }
-  GI.refreshSites = async () => { S.sites = await GI.api.get('sites'); if (S.site) S.site = S.sites.find(x => x.pid === S.site.pid) || S.site; if (S.site && side) { const p = side.querySelector('.site-pick'); p.querySelector('b').textContent = S.site.name; p.querySelector('span').textContent = S.site.domain; document.title = `${titleEl.textContent} · ${S.site.name}`; } };
+  GI.refreshSites = async () => { S.sites = await GI.loadSites(); if (S.site) S.site = S.sites.find(x => x.pid === S.site.pid) || S.site; if (S.site && side) { const p = side.querySelector('.site-pick'); p.querySelector('b').textContent = S.site.name; p.querySelector('span').textContent = S.site.domain; document.title = `${titleEl.textContent} · ${S.site.name}`; } };
   addEventListener('unhandledrejection', e => { const m = e.reason?.message; if (m && e.reason.code !== 401 && e.reason.code !== undefined) { e.preventDefault(); toast(m, true); } });
   GI.start = () => {
     // 部分浏览器在 CSS 返回 404 时仍会创建样式表，检查主题变量是否生效。

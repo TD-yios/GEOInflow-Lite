@@ -10,6 +10,7 @@ export const checkPw = async (pw, h) => { const [s, k] = String(h).split(':'), a
 const error = (status, message) => Object.assign(new Error(message), { status });
 const usernameOf = x => typeof x === 'string' ? x.normalize('NFKC').trim() : '';
 const userKey = id => 'siteUser:' + id;
+const orderKey = id => 'siteOrder:' + (id ?? 'admin');
 const nameKey = name => 'siteUsername:' + name.toLowerCase();
 // 管理员沿用原来的摘要。站点会话使用独立前缀，旧版本回滚时无法将其识别为管理员。
 const sessionPrefix = id => id === null ? '' : 'site:' + id + ':';
@@ -70,6 +71,9 @@ export class Auth {
           this.closeAll(id);
         }
       }
+      // 新账号从默认顺序开始，避免同名重建后导入原用户的浏览器偏好。
+      if (creating) this.s.setKv(orderKey(id), []);
+      else this.pruneOrder(id, pid => pids.has(pid));
       this.s.setKv(userKey(id), { ...user, sites: [...pids] });
       return { id };
     });
@@ -81,14 +85,41 @@ export class Auth {
       this.closeAll(id);
       this.s.setKv(nameKey(user.username), null);
       this.s.setKv(userKey(id), null);
+      this.s.setKv(orderKey(id), null);
     });
   }
   // 与删除站点共用事务。
   detachSite(pid) {
+    this.pruneOrder(null, p => p !== pid);
     for (const { id, sites } of this.users()) if (sites.includes(pid)) {
       const key = userKey(id);
+      this.pruneOrder(id, p => p !== pid);
       this.s.setKv(key, { ...this.s.kv(key), sites: sites.filter(p => p !== pid) });
     }
+  }
+
+  pruneOrder(id, keep) {
+    const order = this.s.kv(orderKey(id));
+    if (!order) return;
+    const next = order.filter(keep);
+    if (next.length !== order.length) this.s.setKv(orderKey(id), next);
+  }
+  // 先按授权得到可见站点，再按偏好排列。未排过序的站点保留原有相对顺序。
+  orderedSites(id, sites) {
+    const order = this.s.kv(orderKey(id));
+    if (!order?.length) return sites;
+    const rank = new Map(order.map((pid, i) => [pid, i]));
+    return sites.toSorted((a, b) => (rank.get(a.pid) ?? order.length) - (rank.get(b.pid) ?? order.length));
+  }
+  saveSiteOrder(sess, { username, sites, importOnly = false }, visible) {
+    if (username !== sess.username) throw error(409, '登录账号已变化，请刷新页面');
+    if (typeof importOnly !== 'boolean' || !Array.isArray(sites) || sites.some(p => typeof p !== 'string') || new Set(sites).size !== sites.length)
+      throw error(400, '站点顺序无效');
+    const allowed = new Set(visible.map(s => s.pid));
+    if (sites.length !== allowed.size || sites.some(pid => !allowed.has(pid))) throw error(409, '站点列表已变化，请重新排序');
+    // 在同一次同步操作中判断并写入，多个设备同时升级时只接受第一份旧顺序。
+    const key = orderKey(sess.userId);
+    if (!importOnly || this.s.kv(key) === null) this.s.setKv(key, sites);
   }
 
   /** 同一来源连续失败后逐次加长等待，全局另有上限防止分布式尝试 */

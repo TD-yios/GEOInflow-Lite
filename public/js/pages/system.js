@@ -50,7 +50,7 @@
       list.insertBefore(rows[from], from < to ? rows[to].nextSibling : rows[to]);
     }
     function save(to) {
-      GI.saveSiteOrder(Array.from(rows, row => row.dataset.pid));
+      GI.saveSiteOrder(Array.from(rows, row => row.dataset.pid), list);
       rows[to].scrollIntoView({ block: 'nearest' });
       status.textContent = `${rows[to].querySelector('b').textContent}已移至第 ${to + 1} 位，共 ${rows.length} 个站点`;
     }
@@ -128,14 +128,14 @@
         h('button', { class: 'icon-btn', 'aria-label': '退出登录', title: '退出登录', onclick: GI.logout }, icon('out'))),
       h('h1', { style: { 'font-size': '19px', 'font-weight': 650, margin: '8px 0 16px' } }, '全部站点'), list, GI.footer()));
     try {
-      const d = await GI.api.get('sites/summary');
+      const d = await GI.loadSites('sites/summary');
       if (!list.isConnected) return;
       S.sites = d.map(({ pid, name, domain, timezone }) => ({ pid, name, domain, timezone }));
       if (!d.length) return list.replaceChildren(sheet(h('div', { class: 'cell' }, admin
         ? empty('还没有站点', '添加网站后，几分钟内就能看到第一批访问', h('button', { class: 'btn primary', onclick: () => GI.addSite() }, '添加站点'))
         : empty('暂无可访问的站点', '请联系系统管理员分配站点'))));
       list.replaceChildren(h('p', { class: 'muted', style: { margin: '-10px 0 16px', 'font-size': '13.5px' } },
-        '最近 7 天，水线之上是人类访客，之下是 AI 抓取'), siteSheet(GI.orderedSites(d)));
+        '最近 7 天，水线之上是人类访客，之下是 AI 抓取'), siteSheet(d));
     } catch (e) { list.replaceChildren(empty('没有读取到站点', e.message)); }
   };
   GI.addSite = () => {

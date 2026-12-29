@@ -64,9 +64,22 @@
     account: () => ({ sessions: [{ id: 1, device: 'Chrome · macOS', seen: now, current: true }, { id: 2, device: 'Safari · iOS', seen: now - 2 * 864e5 }], hasToken: false }),
     audit: () => ({ at: now - 2 * 36e5, robotsFound: true, sitemapUrl: 'https://qinghe-light.example/sitemap.xml', items: [{ level: 'bad', title: 'robots.txt 拒绝了 PerplexityBot', detail: 'Perplexity 的搜索索引爬虫无法读取内容，页面很可能不会出现在它的回答来源中' }, { level: 'warn', title: '4.8% 的 AI 请求得到 4xx', detail: '主要是 /products/old-series，建议设置 301 跳转到新页面', page: 'crawled' }, { level: 'warn', title: '没有 llms.txt', detail: '这是社区提案，不是标准，主流厂商尚未承诺读取；内容较多的站点可以考虑添加' }, { level: 'ok', title: '站点地图可访问', detail: '包含 141 个页面' }, { level: 'ok', title: '首页正文不依赖脚本', detail: '关闭 JavaScript 后仍能读到 1,820 个字' }], robots: bots.map((b, i) => ({ name: b.name, vendor: b.vendor, purpose: b.purpose, allowed: b.name !== 'PerplexityBot', hits: b.hits, viol: i === 2 ? 14 : 0 })) })
   };
+  // 离线原型用独立的本机记录模拟服务端偏好。
+  const orderKey = 'gi-demo-site-order';
+  let order;
+  try { order = JSON.parse(localStorage.getItem(orderKey)); } catch { /* 无存储时用内存 */ }
+  const ordered = rows => order?.[0] === site2.pid ? rows.reverse() : rows;
   GI.mock = async (m, path, data) => {
     const [p, q] = path.split('?'), k = p.replace(/^sites\/blog/, 'sites/demo');
     await new Promise(r => setTimeout(r, 60));
+    if (k === 'account/site-order' && m === 'PUT') {
+      if (!data.importOnly || !order) {
+        order = data.sites;
+        try { localStorage.setItem(orderKey, JSON.stringify(order)); } catch { /* 仅保留本次演示 */ }
+      }
+      return ordered(A.sites());
+    }
+    if (m === 'GET' && (k === 'sites' || k === 'sites/summary')) return ordered(A[k]());
     // 只演示用户和站点的关联，刷新后恢复样例，不保留密码。
     if (k === 'users' && m === 'POST') {
       if (['admin', ...users.map(u => u.username.toLowerCase())].includes(data.username.toLowerCase())) throw new Error('用户名已存在');

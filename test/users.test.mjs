@@ -14,6 +14,77 @@ async function login(a, data = credentials) {
 }
 const pids = async (c, path = 'sites') => (await c.ok(path)).map(s => s.pid);
 
+const saveOrder = (c, username, sites, importOnly = false) => c.ok('account/site-order', 'PUT', { username, sites, importOnly });
+
+test('站点顺序跨会话和重启保存，两种角色独立，旧浏览器只导入一次', async t => {
+  const a = await serve(t);
+  addSite(a, { pid: 'two', domain: 'two.example' });
+  const initial = ['site1', 'two'], reverse = ['two', 'site1'];
+  const other = await login(a, { password: PW });
+  await saveOrder(a.c, 'admin', reverse, true);
+  const saved = await saveOrder(other, 'admin', initial, true);
+  assert.deepEqual(saved.map(s => s.pid), reverse);
+  assert.deepEqual(await pids(other, 'sites/summary'), reverse);
+  const { id } = await create(a, initial);
+  const user = await login(a);
+  assert.deepEqual(await pids(user), initial);
+  await saveOrder(user, credentials.username, reverse);
+  await saveOrder(other, 'admin', initial);
+  assert.deepEqual(await pids(a.c), initial);
+  assert.deepEqual(await pids(await login(a), 'sites/summary'), reverse);
+  await a.close();
+  const b = await serve(t, { dir: a.dir });
+  assert.deepEqual(await pids(await login(b)), reverse);
+  await b.c.ok('users/' + id, 'DELETE');
+  await create(b, initial);
+  const replacement = await login(b);
+  await saveOrder(replacement, credentials.username, reverse, true);
+  assert.deepEqual(await pids(replacement), initial);
+});
+
+test('排序只接受本账号可见站点的完整排列，增删站点和授权变更后按当前范围显示', async t => {
+  const a = await serve(t);
+  for (const pid of ['two', 'third']) addSite(a, { pid, domain: pid + '.example' });
+  const { id } = await create(a, ['site1', 'third']), user = await login(a);
+  const username = credentials.username, sites = ['third', 'site1'];
+  await saveOrder(user, username, sites);
+  for (const invalid of [null, 'two', [1], ['site1', 'site1']])
+    assert.equal((await user.api('account/site-order', 'PUT', { username, sites: invalid })).status, 400);
+  for (const invalid of [{ username: 'admin', sites }, { username, sites: ['site1'] }, { username, sites: ['site1', 'two'] }])
+    assert.equal((await user.api('account/site-order', 'PUT', invalid)).status, 409);
+  assert.deepEqual(await pids(user), sites);
+  const update = sites => a.c.ok('users/' + id, 'PUT', { sites });
+  await update(['site1', 'two', 'third']);
+  assert.deepEqual(await pids(user), ['third', 'site1', 'two']);
+  await saveOrder(user, username, ['third', 'two', 'site1']);
+  await update(['site1', 'two']);
+  assert.deepEqual(await pids(user), ['two', 'site1']);
+  await update(['site1', 'two', 'third']);
+  assert.deepEqual(await pids(user), ['two', 'site1', 'third']);
+  await saveOrder(a.c, 'admin', ['third', 'site1', 'two']);
+  addSite(a, { pid: 'new', domain: 'new.example' });
+  assert.deepEqual(await pids(a.c), ['third', 'site1', 'two', 'new']);
+  await a.c.ok('sites/third', 'DELETE');
+  assert.deepEqual(await pids(user, 'sites/summary'), ['two', 'site1']);
+  assert.deepEqual(await pids(a.c), ['site1', 'two', 'new']);
+});
+
+test('访客、分享和只读令牌不能修改顺序，令牌列表不带管理员偏好', async t => {
+  const a = await serve(t), guest = new Client(a.port);
+  addSite(a, { pid: 'two', domain: 'two.example' });
+  await saveOrder(a.c, 'admin', ['two', 'site1']);
+  await a.c.ok('sites/site1', 'PUT', { share: true });
+  const { share } = await a.c.ok('sites/site1'), { token } = await a.c.ok('token', 'POST');
+  const data = { username: 'admin', sites: ['site1', 'two'] }, auth = { authorization: 'Bearer ' + token };
+  assert.equal((await guest.api('account/site-order', 'PUT', data)).status, 401);
+  assert.equal((await guest.api('account/site-order?share=' + share, 'PUT', data)).status, 403);
+  assert.equal((await guest.api('account/site-order', 'PUT', data, auth)).status, 403);
+  const list = await guest.api('sites', 'GET', undefined, auth);
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.j.map(s => s.pid), data.sites);
+  assert.deepEqual(await pids(a.c), ['two', 'site1']);
+});
+
 test('旧库升级保留原管理员密码和登录状态，重启后仍按站点授权', async t => {
   const dir = tmp(t), db = new DatabaseSync(path.join(dir, 'core.db'));
   db.exec(`CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;

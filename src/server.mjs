@@ -105,7 +105,8 @@ export class Server {
 
     // 只有系统管理员和全局只读令牌能访问全部站点。单站请求与列表共用授权范围。
     const allowed = admin || tok ? null : this.auth.sites(sess.userId);
-    const visible = () => [...E.sites.values()].filter(s => !allowed || allowed.has(s.pid));
+    const visible = (scope = allowed) => [...E.sites.values()].filter(s => !scope || scope.has(s.pid));
+    const ordered = sites => tok ? sites : this.auth.orderedSites(sess.userId, sites);
     const siteFor = pid => {
       if (allowed && !allowed.has(pid)) throw err(403, '没有此站点的访问权限');
       const site = E.byPid.get(pid);
@@ -122,7 +123,14 @@ export class Server {
       }
     };
     if (p.startsWith('r/')) return this.report(req, res, p.slice(2), siteFor(q.get('site')), q, false, recheck);
-    if (p === 'sites' && !W) return out(visible().map(pub));
+    if (p === 'account/site-order' && M === 'PUT') {
+      const data = await body();
+      recheck();
+      const sites = visible(admin ? null : this.auth.sites(sess.userId));
+      this.auth.saveSiteOrder(sess, data, sites);
+      return out(ordered(sites).map(pub));
+    }
+    if (p === 'sites' && !W) return out(ordered(visible()).map(pub));
     if (p === 'sites/summary' && !W) {
       const sites = visible(), result = [];
       // 单次汇总也可能有 200 个站点，分批提交给报表线程，给其他请求留出队列空间。
@@ -131,7 +139,7 @@ export class Server {
         result.push(...await Promise.all(batch.map(async s => ({ ...pub(s), ...JSON.parse((await this.query.report('summary', s, 'r=7d&c=0')).body) }))));
       }
       recheck(...sites);
-      return out(result);
+      return out(ordered(result));
     }
     if (p === 'audit') return out(await this.audit(siteFor(q.get('site')), M === 'POST', recheck));
     const m = /^sites\/([\w-]+)(?:\/(\w+)(?:\/(\d+))?)?$/.exec(p);

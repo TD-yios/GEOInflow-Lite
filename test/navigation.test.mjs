@@ -39,22 +39,40 @@ function dashboard() {
   return { GI, env, go, pages, view: () => main().children.find(el => el.className === 'view'), title: () => main().children[0].children[1].textContent };
 }
 
-test('站点排序按账号恢复，只排列当前可见站点，新增站点依次放在末尾', () => {
-  const { GI, env } = dashboard(), saved = new Map();
-  env.localStorage = { getItem: k => saved.get(k), setItem: (k, v) => saved.set(k, v) };
-  const sites = ['a', 'b', 'c', 'd'].map(pid => ({ pid }));
-  const order = () => GI.orderedSites(sites).map(s => s.pid).join('');
-  assert.equal(order(), 'abcd');
-  GI.saveSiteOrder(['c', 'removed', 'a']);
-  assert.equal(order(), 'cabd');
-  GI.state.me = 'editor';
-  assert.equal(order(), 'abcd');
+test('登录时只迁移可见站点，采用服务端返回顺序，成功后移除本机旧记录', async () => {
+  const { GI, env, go } = dashboard(), key = 'gi-site-order:https://stats.example.com/:admin';
+  const saved = new Map([[key, JSON.stringify(['c', 'removed', 'a'])]]);
+  env.localStorage = { getItem: k => saved.get(k), removeItem: k => saved.delete(k) };
+  const sites = ['b', 'c', 'a'].map(pid => ({ pid }));
+  GI.state.me = null;
+  GI.api.get = async path => path === 'me' ? { user: 'admin', role: 'admin' } : sites;
+  const writes = [];
+  GI.api.put = async (path, data) => { writes.push([path, data.username, data.sites.join(''), data.importOnly]); return sites; };
+  await go('overview');
+  assert.deepEqual(writes, [['account/site-order', 'admin', 'cab', true]]);
+  assert.equal(GI.state.sites, sites);
+  assert.equal(saved.has(key), false);
+});
+
+test('连续排序按顺序写入，读取等待最后一次保存，退出账号后丢弃排队操作', async () => {
+  const { GI } = dashboard(), first = Promise.withResolvers(), entered = Promise.withResolvers(), writes = [];
+  GI.api.put = async (_, data) => {
+    writes.push(data.sites.join(''));
+    if (writes.length === 1) { entered.resolve(); await first.promise; }
+    return data.sites.map(pid => ({ pid }));
+  };
+  GI.api.get = async () => GI.state.sites.map(s => s.pid).join('');
   GI.saveSiteOrder(['b', 'a']);
-  assert.equal(order(), 'bacd');
-  GI.state.me = 'admin';
-  assert.equal(order(), 'cabd');
-  env.localStorage.getItem = () => '{';
-  assert.equal(order(), 'abcd');
+  await entered.promise;
+  GI.saveSiteOrder(['a', 'b']);
+  const result = GI.loadSites();
+  assert.deepEqual(writes, ['ba']);
+  first.resolve();
+  assert.equal(await result, 'ab');
+  const old = GI.saveSiteOrder(['b', 'a']);
+  GI.state.me = 'editor';
+  await old;
+  assert.deepEqual(writes, ['ba', 'ab']);
 });
 
 test('切页保留标题、内容和滚动位置，只有最后一次请求能提交', async () => {
