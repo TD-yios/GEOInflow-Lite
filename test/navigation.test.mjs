@@ -53,12 +53,21 @@ test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部�
   env.history = { replaceState(state) { this.state = state; } };
   Object.assign(GI, { C: { sparkFlow: () => null }, F: { n: String } });
   vm.runInNewContext(fs.readFileSync(new URL('../public/js/pages/system.js', import.meta.url), 'utf8'), env);
-  const sites = Array.from({ length: 11 }, (_, i) => ({ pid: 's' + i, name: '站点' + i }));
+  const sites = Array.from({ length: 11 }, (_, i) => ({
+    pid: 's' + i, name: '站点' + i, today: { uv: i, pv: 15, ai: 6, aiRef: 0 }, uv: 20 + i, pv: 40, ai: 30, aiRef: 2
+  }));
   let saved;
   GI.api.get = async () => sites;
   GI.saveSiteOrder = ids => { saved = [...ids]; };
   await GI.sitesPage(root);
-  const list = root.querySelector('.site-list').children[0];
+  const list = root.querySelector('.site-rows'), head = root.querySelector('.site-head');
+  const periods = el => el.children.flat().filter(c => c?.className?.includes('site-period'));
+  assert.deepEqual(periods(head).map(group => group.children[0].children[0]), ['今日', '近7天']);
+  for (const group of periods(head)) {
+    assert.deepEqual(group.children.flat().slice(1).map(c => c.children[0]), ['访客', '浏览量', 'AI 抓取', 'AI 引荐']);
+  }
+  const values = row => periods(row.querySelector('a')).map(group => group.children.flat().slice(1).map(c => +c.querySelector('b').textContent));
+  assert.deepEqual(values(list.children[0]), [[0, 15, 6, 0], [20, 40, 30, 2]]);
   const ranks = () => list.children.map(row => +row.querySelector('.site-rank').textContent);
   const [, prev, next] = root.querySelector('.site-pager').children;
   assert.deepEqual(ranks(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -69,6 +78,8 @@ test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部�
   const row = list.children[0], grip = row.querySelector('.site-grip');
   grip.props.onkeydown({ key: 'ArrowUp', currentTarget: { parentElement: row, focus() {} }, preventDefault() {} });
   assert.equal(list.children[9], row);
+  assert.equal(root.querySelector('.site-head'), head);
+  assert.deepEqual(values(row), [[10, 15, 6, 0], [30, 40, 30, 2]]);
   assert.equal(ranks()[9], 10);
   assert.deepEqual(saved, [...sites.slice(0, 9), sites[10], sites[9]].map(s => s.pid));
   next.props.onclick();
@@ -77,7 +88,7 @@ test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部�
   sites.pop();
   await GI.sitesPage(root);
   assert.equal(root.querySelector('.site-pager'), null);
-  assert.equal(root.querySelector('.site-list').children[0].children.length, 10);
+  assert.equal(root.querySelector('.site-rows').children.length, 10);
 });
 
 test('登录时只迁移可见站点，采用服务端返回顺序，成功后移除本机旧记录', async () => {

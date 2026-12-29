@@ -54,7 +54,12 @@
   };
   const A = {
     me: () => ({ user: 'admin', role: 'admin', version: '1.1.2' }), sites: () => [site, site2], login: () => ({}), logout: () => ({}),
-    'sites/summary': () => [{ ...site, uv: sum(uv), pv: sum(pv), ai: sum(ai), aiRef: sum(aiRef), up: uv, down: ai }, { ...site2, uv: 812, pv: 1730, ai: 2210, aiRef: 38, up: ser(110, .4), down: ser(300, .6) }],
+    'sites/summary': () => [
+      { ...site, uv: sum(uv), pv: sum(pv), ai: sum(ai), aiRef: sum(aiRef), up: uv, down: ai,
+        today: { uv: uv.at(-1), pv: pv.at(-1), ai: ai.at(-1), aiRef: aiRef.at(-1) } },
+      { ...site2, uv: 812, pv: 1730, ai: 2210, aiRef: 38, up: ser(110, .4), down: ser(300, .6),
+        today: { uv: 96, pv: 212, ai: 308, aiRef: 5 } }
+    ],
     'sites/demo/install': () => ({ snippet: '<script defer src="https://stats.example.com/t.js?s=demo"></script>', scriptSize: 1610, tracker: { last: now - 4e4 }, logs: { last: now - 9e4 }, found: ['/www/wwwlogs/qinghe-light.example.log', '/var/log/nginx/access.log'], sources: [{ id: 1, name: '/www/wwwlogs/qinghe-light.example.log', format: 'combined', lines: 182044, bad: 3, last: now - 9e4 }], agent: "curl -fsSL 'https://stats.example.com/agent.sh' | sh -s -- \\\n  --key gi_demo_key --log /var/log/nginx/access.log", worker: 'export default {\n  async fetch(req, env, ctx) {\n    const res = await fetch(req);\n    // …\n    return res;\n  }\n}', php: "<?php\nrequire __DIR__ . '/geoinflow.php';" }),
     'sites/demo': () => ({ ...site, persist: true, humanFromLog: false, dnt: true, keepQuery: [], exclude: ['/admin/*'], share: null }),
     'sites/demo/goals': () => ({ goals: [], rebuilding: false }),

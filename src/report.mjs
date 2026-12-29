@@ -296,7 +296,22 @@ export class Report {
     const rows = this.s.all(`SELECT * FROM ${this.s.src('hit', a, R.t1)} WHERE site=? AND ts>=? AND ts<? ${w.length ? 'AND ' + w.join(' AND ') : ''} ORDER BY ts DESC,id DESC LIMIT 101`, id, a, R.t1, ...args), more = rows.length > 100; if (more) rows.pop(); const l = rows.at(-1);
     return { connected: true, next: more ? `${l.ts}-${l.id}` : null, bots: this.s.all('SELECT bot,sum(hits) n FROM h_bot WHERE site=? AND bot<>0 AND dh BETWEEN ? AND ? GROUP BY bot ORDER BY n DESC', id, R.from * 100, R.to * 100 + 23).map(r => ({ id: r.bot, name: this.cat.get(r.bot).name })), rows: rows.map(r => { const c = this.cat.get(r.bot); return { ts: r.ts, bot: c.name, purpose: c.purpose, path: this.S(r.path), status: r.st, bytes: r.bytes, ms: r.ms, verify: VER_KEY[r.ver], ip: r.ip }; }) };
   }
-  summary() { const h = this.human(this.R), b = this.bots(this.R); return { uv: h.tot.uv, pv: h.tot.pv, ai: sum(b.ai.map(x => x.hits)), aiRef: h.tot.aiv, up: this.spark(this.fill(h.rows, this.R, 0, r => r.uv)), down: this.spark(this.fill(b.rows.filter(r => this.ai.has(r.bot)), this.R, 0, r => r.hits)) }; }
+  summary() {
+    const { R } = this, h = this.human(R), b = this.bots(R), ai = b.rows.filter(r => this.ai.has(r.bot));
+    const result = {
+      uv: h.tot.uv, pv: h.tot.pv, ai: sum(b.ai.map(x => x.hits)), aiRef: h.tot.aiv,
+      up: this.spark(this.fill(h.rows, R, 0, r => r.uv)), down: this.spark(this.fill(ai, R, 0, r => r.hits))
+    };
+    // 复用站点时区内的原始汇总行。迷你趋势会略去尚未结束的今天。
+    if (R.live && R.unit === 'day') {
+      const rows = h.rows.filter(r => r.d === R.to);
+      result.today = {
+        uv: sum(rows.map(r => r.uv)), pv: sum(rows.map(r => r.pv)),
+        ai: sum(ai.filter(r => r.d === R.to).map(r => r.hits)), aiRef: sum(rows.map(r => r.aiv))
+      };
+    }
+    return result;
+  }
   /** 体检页用：近 30 天各爬虫抓取与违规次数 */
   auditStats() { const { R } = this, id = this.site.id, b = this.bots(R), v = new Map(this.s.all('SELECT bot,sum(n) n FROM d_viol WHERE site=? AND day BETWEEN ? AND ? GROUP BY bot', id, R.from, R.to).map(r => [r.bot, r.n])), e = this.s.get('SELECT path FROM d_berr WHERE site=? AND day BETWEEN ? AND ? GROUP BY path ORDER BY sum(n) DESC LIMIT 1', id, R.from, R.to), files = this.s.all('SELECT bot,path,sum(n) n FROM d_file WHERE site=? GROUP BY 1,2', id).map(r => ({ bot: r.bot, path: this.S(r.path), n: r.n })), ai = b.ai; return { by: Object.fromEntries([...b.by].map(([k, x]) => [k, x.hits])), viol: Object.fromEntries(v), hits: sum(ai.map(x => x.hits)), err: sum(ai.map(x => x.e4 + x.e5)), errPath: e ? this.S(e.path) : '', files, connected: this.connected() }; }
 }

@@ -30,6 +30,27 @@ test('跨零点的访问不拆分，计入开始那天', t => {
   assert.equal(rep(a, 'visits', 'r=30d').rows.length, 1); const k = rep(a, 'overview', 'r=yesterday').kpi; assert.equal(k.visits.v, 0); assert.equal(k.pv.v, 1);
 });
 
+test('站点汇总按站点时区分别统计今日和近 7 天，趋势略去未结束的今天', t => {
+  const a = bare(t, { opt: { persist: true } }), { site, engine, store, catalog } = a;
+  const midnight = dayStart(Y(a), site.tz), now = midnight + 4 * H;
+  const report = (r, at = now) => new Report(store, catalog, site, new URLSearchParams({ r }), at);
+  const view = (hour, ref) => engine.view(site, { ...who, vid: 'visitor-aaaaaaaa', ts: midnight + hour * H, path: '/', env: env(ref) });
+  const hit = (hour, ua) => engine.hit(site, { ts: midnight + hour * H, ip: who.ip, ua, bot: catalog.match(ua), path: '/', status: 200 });
+  view(-2, 'https://chatgpt.com/'); view(1, 'https://chatgpt.com/'); view(2);
+  hit(-1, UA.gpt); hit(1, UA.gpt); hit(2, UA.claude); hit(3, 'Googlebot/2.1');
+  engine.flush();
+  const s = report('7d').summary();
+  assert.deepEqual(s.today, { uv: 1, pv: 2, ai: 2, aiRef: 1 });
+  assert.deepEqual([s.uv, s.pv, s.ai, s.aiRef], [1, 3, 3, 2]);
+  assert.deepEqual(s.up, [0, 0, 0, 0, 0, 1]);
+  assert.deepEqual(s.down, [0, 0, 0, 0, 0, 1]);
+  for (const [range, data] of [['today', s.today], ['7d', s]]) {
+    const { kpi } = report(range).overview();
+    for (const k of ['uv', 'pv', 'ai', 'aiRef']) assert.equal(data[k], kpi[k].v);
+  }
+  assert.deepEqual(report('7d', midnight + 24 * H).summary().today, { uv: 0, pv: 0, ai: 0, aiRef: 0 });
+});
+
 test('阅读时长只累加差额，并受真实经过时间限制', t => {
   const a = bare(t), d = Y(a), ts = T(a, d, 9); a.engine.view(a.site, { ...who, ts, path: '/', cid: 'x', env: env() }); const g = (s, eng) => a.engine.engage(a.site, { ...who, ts: ts + s * 1000, cid: 'x', eng, scroll: 80 });
   g(10, 10); g(20, 20); g(20, 20); g(21, 99999); const e = rep(a, 'overview', 'r=yesterday').kpi.eng.v; assert.ok(e >= 20 && e <= 27, String(e));

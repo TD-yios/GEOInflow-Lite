@@ -32,14 +32,20 @@
   /* —— 站点列表 —— */
   function siteSheet(sites) {
     const size = 10, pages = Math.ceil(sites.length / size);
-    const list = sheet(), status = h('span', { class: 'sr', role: 'status' });
+    const metrics = [['uv', '访客'], ['pv', '浏览量', 'opt'], ['ai', 'AI 抓取'], ['aiRef', 'AI 引荐', 'opt']];
+    const periods = ['今日', '近7天'];
+    const head = h('div', { class: 'site-head site-columns' },
+      h('span', { title: '排序 ID' }, 'ID'), h('span', '站点'), h('span', { class: 'site-trend' }, '流量趋势'),
+      periods.map(title => h('div', { class: 'site-period r' }, h('span', { class: 'site-period-title' }, title),
+        metrics.map(([, label, cls]) => h('span', { class: cls }, label)))));
+    const list = h('div', { class: 'site-rows' }), status = h('span', { class: 'sr', role: 'status' });
     const rows = sites.map(x => h('div', { class: 'site-item', 'data-pid': x.pid },
-      h('a', { class: 'site-row', href: `#/s/${x.pid}/overview?r=${GI.OVERVIEW_RANGE}&c=1` },
+      h('a', { class: 'site-row site-columns', href: `#/s/${x.pid}/overview?r=${GI.OVERVIEW_RANGE}&c=1` },
         h('span', { class: 'site-rank num faint', title: '排序 ID' }),
-        h('div', h('b', { class: 'ell' }, x.name), h('span', { class: 'ell faint', title: x.domain }, x.domain)),
+        h('div', { class: 'site-name' }, h('b', { class: 'ell' }, x.name), h('span', { class: 'ell faint', title: x.domain }, x.domain)),
         C.sparkFlow(x.up, x.down),
-        [['访客', x.uv, 1], ['浏览量', x.pv], ['AI 抓取', x.ai, 1], ['AI 引荐', x.aiRef]].map(([t, v, keep]) =>
-          h('div', { class: 'r ' + (keep ? '' : 'opt') }, h('b', F.n(v)), h('div', { class: 'faint', style: { 'font-size': '12.5px' } }, t))),
+        [x.today, x].map((data, i) => h('div', { class: 'site-period r' }, h('span', { class: 'sr' }, periods[i]),
+          metrics.map(([key, label, cls]) => h('span', { class: cls }, h('span', { class: 'sr' }, label), h('b', F.n(data?.[key])))))),
         h('span', { class: 'opt faint' }, icon('right'))),
       sites.length > 1 ? h('button', {
         class: 'icon-btn site-grip', type: 'button', title: pages > 1 ? '拖动排序，拖到翻页按钮可跨页移动，也可按上下方向键移动' : '拖动排序，或按上下方向键移动',
@@ -100,7 +106,7 @@
       const row = e.currentTarget.parentElement, from = rows.indexOf(row), startY = e.clientY + scrollY;
       const last = offset + list.children.length - 1;
       const step = last === offset ? row.offsetHeight : rows[offset + 1].getBoundingClientRect().top - rows[offset].getBoundingClientRect().top;
-      const edge = list.closest('main').querySelector('.top').offsetHeight;
+      const edge = list.closest('main').querySelector('.top').offsetHeight + head.offsetHeight;
       const events = new AbortController(), opts = { signal: events.signal };
       let x = e.clientX, y = e.clientY, to = from, frame, moved = false, drop;
       // 指针由列表捕获，移动行节点时仍能收到松开和取消事件。
@@ -165,7 +171,7 @@
       window.addEventListener('blur', () => finish(false), opts);
     }
     showPage(Math.min(pages, history.state?.sitePage || 1));
-    return h('div', { class: 'site-list' }, list, pager, status);
+    return h('div', { class: 'site-list' }, sheet(head, list), pager, status);
   }
 
   GI.sitesPage = async root => {
@@ -183,8 +189,8 @@
       if (!d.length) return list.replaceChildren(sheet(h('div', { class: 'cell' }, admin
         ? empty('还没有站点', '添加网站后，几分钟内就能看到第一批访问', h('button', { class: 'btn primary', onclick: () => GI.addSite() }, '添加站点'))
         : empty('暂无可访问的站点', '请联系系统管理员分配站点'))));
-      list.replaceChildren(h('p', { class: 'muted', style: { margin: '-10px 0 16px', 'font-size': '13.5px' } },
-        '最近 7 天，水线之上是人类访客，之下是 AI 抓取'), siteSheet(d));
+      list.replaceChildren(h('p', { class: 'site-trend-note muted' },
+        '近 7 天趋势图中，水线之上是人类访客，之下是 AI 抓取'), siteSheet(d));
     } catch (e) { list.replaceChildren(empty('没有读取到站点', e.message)); }
   };
   GI.addSite = () => {
