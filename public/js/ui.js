@@ -220,19 +220,46 @@ window.GI = window.GI || {};
     return wrap;
   }
 
-  /* 可排序、可翻页的表格：cols [{k,t,r,get,s,x,cell,help}]，s 是排序依据，x 是导出内容 */
+  /* 可排序、可翻页的表格：cols [{k,t,r,get,s,x,cell,help,expand}]，s 是排序依据，x 是导出内容 */
   function table(cols, rows, { sort, size = 20, onrow, em = '所选时间内没有数据' } = {}) {
     const box = h('div'), val = (c, r) => c.get ? c.get(r) : r[c.k], by = (c, r) => c.s ? c.s(r) : val(c, r);
     const first = k => { const c = cols.find(x => x.k === k), r = c && rows.find(x => by(c, x) != null); return r && typeof by(c, r) === 'string' ? 1 : -1; }; // 文字从小到大，数字从大到小
     let key = sort, dir = first(sort), page = 0;
     const draw = () => keepFocus(box, paint);
+    // 按原数据行关联展开内容，表头排序后明细随主行移动。
+    const expanded = new Map();
+    function renderRow(r) {
+      const tr = h('tr', { class: onrow ? 'go' : 'hov', tabindex: onrow ? 0 : null, onclick: onrow ? () => onrow(r) : null, onkeydown: onrow ? e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onrow(r); } } : null });
+      for (const c of cols) {
+        let value = c.cell ? c.cell(r) : c.f ? c.f(val(c, r)) : val(c, r) ?? '–';
+        const detail = c.expand?.(r);
+        if (detail) {
+          const button = h('button', { class: 'row-toggle num', 'aria-label': detail.label, 'aria-expanded': String(expanded.has(r)), onclick: e => {
+            e.stopPropagation();
+            if (expanded.has(r)) {
+              expanded.get(r).remove();
+              expanded.delete(r);
+            } else {
+              const row = h('tr', { class: 'row-detail' }, h('td', { colspan: cols.length }, detail.render()));
+              expanded.set(r, row);
+              tr.after(row);
+            }
+            button.setAttribute('aria-expanded', String(expanded.has(r)));
+          } }, icon('right', 14), value);
+          value = button;
+        }
+        tr.append(h('td', { class: (c.r ? 'r ' : '') + (c.cls || '') }, value));
+      }
+      return [tr, expanded.get(r)];
+    }
     function paint() {
       const c0 = cols.find(c => c.k === key);
       const data = c0 ? [...rows].sort((a, b) => { const x = by(c0, a), y = by(c0, b); return (x == null) - (y == null) || (typeof x === 'string' ? x.localeCompare(String(y), 'zh') : x - y) * dir; }) : rows;
       const pages = Math.ceil(data.length / size); page = Math.min(page, Math.max(0, pages - 1));
       const t = h('table', h('thead', h('tr', cols.map(c => h('th', { class: c.r ? 'r' : null, scope: 'col', 'aria-sort': c.k === key ? (dir < 0 ? 'descending' : 'ascending') : null }, c.nosort ? c.t : h('button', { title: c.help, onclick: () => { if (key === c.k) dir = -dir; else { key = c.k; dir = first(c.k); page = 0; } draw(); } }, c.t, c.k === key ? icon(dir < 0 ? 'down' : 'up', 11) : null))))),
-        h('tbody', data.slice(page * size, page * size + size).map(r => h('tr', { class: onrow ? 'go' : 'hov', tabindex: onrow ? 0 : null, onclick: onrow ? () => onrow(r) : null, onkeydown: onrow ? e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onrow(r); } } : null }, cols.map(c => h('td', { class: (c.r ? 'r ' : '') + (c.cls || '') }, c.cell ? c.cell(r) : c.f ? c.f(val(c, r)) : val(c, r) ?? '–'))))));
+        h('tbody', data.slice(page * size, page * size + size).map(renderRow)));
       box.replaceChildren(rows.length ? h('div', { class: 'tw' }, t) : empty(em));
+      for (const [r, row] of expanded) if (!t.contains(row)) expanded.delete(r);
       if (pages > 1) box.append(h('div', { class: 'pager', style: { 'padding-top': '32px' } }, `共 ${F.int(data.length)} 条，第 ${page + 1} / ${pages} 页`, h('button', { class: 'btn small', disabled: !page, onclick: () => { page--; draw(); } }, '上一页'), h('button', { class: 'btn small', disabled: page >= pages - 1, onclick: () => { page++; draw(); } }, '下一页')));
     }
     draw();

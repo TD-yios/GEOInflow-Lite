@@ -18,7 +18,7 @@ import { DEFAULT_OPT, splitDomains } from './site.mjs';
 import { LRU, Limiter, clip, normPath, token, validTz } from './util.mjs';
 
 const err = (status, m) => Object.assign(new Error(m), { status }), bad = m => err(400, m);
-const SHARED = new Set(['overview', 'page', 'sources', 'pages', 'audience', 'goals', 'retention', 'options', 'crawlers', 'bot', 'crawled', 'referrals']);
+const SHARED = new Set(['overview', 'page', 'sources', 'pages', 'audience', 'goals', 'retention', 'options', 'crawlers', 'bot', 'crawled', 'referrals', 'referralPages']);
 const SITE_ACTIONS = new Set(['titles', 'install', 'verify', 'sitemap', 'goals', 'funnels']);
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 

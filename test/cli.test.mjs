@@ -41,7 +41,7 @@ test('CLI 用真实管理员会话查询全部报表，预览变更并安全读�
   await a.c.send({u:'https://shop.example/p',t:'v',s:'site1'},{'user-agent':UA.chrome});
   const v=(await run('report','visits')).rows[0].id;
   for(const name of [...REPORTS,'live','realtime']){
-    const query={visit:'id='+v,options:'dim=country',bot:'bot=1',page:'path=/p'}[name];
+    const query={visit:'id='+v,options:'dim=country',referralPages:'platform=openai',bot:'bot=1',page:'path=/p'}[name];
     assert.ok(await run('report',name,...(query?['--query',query]:[])),name);
   }
   const cities = region => run('report','audience','--query','province='+region);

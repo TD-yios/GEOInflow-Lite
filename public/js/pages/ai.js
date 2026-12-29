@@ -58,16 +58,61 @@
     title: '引荐访问', range: true, load: () => GI.api.get('r/referrals?' + GI.query()),
     render(d) {
       const k = d.kpi, act = d.platforms.filter(p => p.visits);
-      const cols = [{ k: 'name', t: 'AI 平台', cell: r => h('b', { style: { 'font-weight': 500 } }, r.name) }, { k: 'visits', t: '引荐访问', r: 1, f: F.n }, { k: 'pv', t: '浏览量', r: 1, f: F.n }, { k: 'bounce', t: '跳出率', r: 1, get: r => r.visits ? r.bounces / r.visits : null, f: F.pct }, { k: 'eng', t: '平均阅读', r: 1, get: r => r.visits ? r.eng / r.visits : null, f: F.dur }, { k: 'conv', t: '转化率', r: 1, get: r => r.visits ? r.conv / r.visits : null, f: F.pct }, { k: 'crawl', t: 'AI 抓取', r: 1, f: F.n }, { k: 'ratio', t: '抓取引荐比', r: 1, get: r => r.visits && r.crawl ? r.crawl / r.visits : null, cell: r => r.visits && r.crawl ? F.ratio(r.crawl / r.visits) : r.crawl ? h('span', { class: 'faint' }, '只抓取，无回访') : '–' }];
+      const cols = [{ k: 'name', t: 'AI 平台', cell: r => h('b', { style: { 'font-weight': 500 } }, r.name) }, {
+        k: 'visits', t: '引荐访问', r: 1, f: F.n, expand: r => r.visits > 0 && {
+          label: `${r.name} 的 ${F.int(r.visits)} 次引荐访问，查看落地页`, render: () => referralPages(r)
+        }
+      }, { k: 'pv', t: '浏览量', r: 1, f: F.n }, { k: 'bounce', t: '跳出率', r: 1, get: r => r.visits ? r.bounces / r.visits : null, f: F.pct }, { k: 'eng', t: '平均阅读', r: 1, get: r => r.visits ? r.eng / r.visits : null, f: F.dur }, { k: 'conv', t: '转化率', r: 1, get: r => r.visits ? r.conv / r.visits : null, f: F.pct }, { k: 'crawl', t: 'AI 抓取', r: 1, f: F.n }, { k: 'ratio', t: '抓取引荐比', r: 1, get: r => r.visits && r.crawl ? r.crawl / r.visits : null, cell: r => r.visits && r.crawl ? F.ratio(r.crawl / r.visits) : r.crawl ? h('span', { class: 'faint' }, '只抓取，无回访') : '–' }];
       return h('div', sheet(
         h('div', { class: 'cell', style: { padding: '10px 8px' } }, h('div', { class: 'kpis', style: { '--n': 5 } }, kpi({ name: 'AI 引荐访问', value: F.n(k.visits.v), cur: k.visits.v, prev: k.visits.p }), kpi({ name: '占全部访问', value: F.pct(k.share.v), cur: k.share.v, prev: k.share.p }), kpi({ name: '跳出率', value: F.pct(k.bounce.v), cur: k.bounce.v, prev: k.bounce.p, invert: true }), kpi({ name: '平均阅读', value: F.durK(k.eng.v), cur: k.eng.v, prev: k.eng.p }), kpi({ name: '转化率', value: F.pct(k.conv.v), cur: k.conv.v, prev: k.conv.p }))),
         cell(7, 'AI 引荐访问', {  }, C.lines({ labels: d.series.labels, full: d.series.full, series: [{ name: 'AI 引荐访问', color: HUMAN, data: d.series.visits, prev: d.series.prev }], height: 322 })),
         cell(5, '与其他渠道相比', { sub: '同一时间内，AI 带来的访客质量如何' }, d.compare.ai.ppv == null ? empty('还没有 AI 引荐访问') : quality(d.compare))),
       act.length ? sheet(cell(12, '从哪个 AI 来，落在哪一页', {}, C.sankey({ left: act.slice(0, 7).map(p => ({ id: p.id, name: p.name })), right: d.landing.map(p => ({ id: p.path, name: p.title || p.path })), links: d.links, height: 360 }))) : null,
-      act.length ? sheet(...act.slice(0, act.length >= 6 ? 6 : act.length >= 3 ? 3 : 0).map(p => cell(4, p.name, { keep: true, right: h('span', { class: 'num', style: { 'font-weight': 600 } }, F.n(p.visits)) }, C.spark(p.trend, HUMAN, 64)))) : null,
+      act.length >= 3 ? sheet(...act.slice(0, act.length >= 6 ? 6 : 3).map(p => cell(4, p.name, { keep: true, right: h('span', { class: 'num', style: { 'font-weight': 600 } }, F.n(p.visits)) }, C.spark(p.trend, HUMAN, 64)))) : null,
       sheet(cell(12, '平台明细', { sub: '部分 AI 应用不会带上来源信息，这些访问会记为直接访问，因此实际引荐可能更多', right: csvBtn('AI引荐', cols, d.platforms) }, table(cols, d.platforms, { sort: 'visits', em: '所选时间内没有 AI 引荐或抓取' }))));
     }
   };
+  function referralPages(platform) {
+    const panel = h('section', { class: 'referral-pages', 'aria-label': platform.name + ' 引荐落地页' });
+    const status = h('div', { class: 'referral-status muted', role: 'status' }, '正在读取落地页…');
+    let visits = platform.visits, firstTotal;
+    panel.append(status);
+    function item(r) {
+      const url = r.path.startsWith('/') && GI.pageUrl(r).replaceAll('#', '%23');
+      const page = url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', class: 'referral-link' },
+        h('b', r.title || url, icon('refer', 13)), r.title && h('span', url)) : h('span', r.path);
+      return h('li', page, h('span', { class: 'num' }, F.int(r.visits)));
+    }
+    async function load(page) {
+      if (panel.hasAttribute('aria-busy')) return;
+      panel.setAttribute('aria-busy', 'true');
+      try {
+        // 总数变化后按新的缓存键读取，翻页时保留用户选择的页码。
+        const d = await GI.api.get('r/referralPages?' + GI.query({ platform: platform.id, page, visits }));
+        if (!GI.isActive(panel)) return;
+        visits = d.visits;
+        if (page === 1) firstTotal = visits;
+        if (!d.rows.length) { status.textContent = '所选时间内没有落地页记录'; panel.replaceChildren(status); return; }
+        const head = h('div', { class: 'referral-head' }, '落地页', h('span', d.visits === platform.visits ? '引荐访问' : `最新引荐访问 ${F.int(d.visits)}`));
+        const update = visits !== firstTotal && h('div', { class: 'referral-status muted', role: 'status' },
+          '引荐次数已更新，排名可能有变化', h('button', { class: 'link nowrap', onclick: () => load(1) }, '回到第一页'));
+        const pager = d.pages > 1 && h('div', { class: 'pager' }, `第 ${page} / ${d.pages} 页`,
+          h('button', { class: 'btn small', disabled: page === 1, onclick: () => load(page - 1) }, '上一页'),
+          h('button', { class: 'btn small', disabled: page === d.pages, onclick: () => load(page + 1) }, '下一页'));
+        GI.keepFocus(panel, () => GI.fill(panel, update, head, h('ul', d.rows.map(item)), pager));
+      } catch (e) {
+        if (!GI.isActive(panel)) return;
+        const pastEnd = page > 1 && e.code === 400;
+        GI.fill(status, pastEnd ? '落地页数量已变化' : '加载落地页失败',
+          h('button', { class: 'btn small', onclick: () => load(pastEnd ? 1 : page) }, pastEnd ? '回到第一页' : '重试'));
+        panel.append(status);
+      } finally {
+        panel.removeAttribute('aria-busy');
+      }
+    }
+    load(1);
+    return panel;
+  }
   function quality(c) {
     const rows = [['跳出率', 'bounce', F.pct], ['平均阅读', 'eng', F.dur], ['每次浏览页数', 'ppv', v => v == null ? '–' : v.toFixed(1)], ['转化率', 'conv', F.pct]];
     return h('div', { style: { display: 'grid', gap: '14px' } }, rows.map(([n, k, f]) => { const a = c.ai[k], b = c.rest[k], m = Math.max(a || 0, b || 0) || 1, line = (v, col, t) => h('div', { style: { display: 'grid', 'grid-template-columns': '64px minmax(0,1fr) 82px', gap: '10px', 'align-items': 'center', 'font-size': '13px' } }, h('span', { class: 'muted' }, t), h('div', { style: { height: '10px', 'border-radius': '0 4px 4px 0', background: col, width: (v || 0) / m * 100 + '%', 'min-width': '2px' } }), h('span', { class: 'r nowrap' }, f(v))); return h('div', h('div', { style: { 'font-size': '13px', 'font-weight': 600, 'margin-bottom': '3px' } }, n), line(a, 'var(--ai)', 'AI 引荐'), line(b, 'var(--other)', '其他渠道')); }));

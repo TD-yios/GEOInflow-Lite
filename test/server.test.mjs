@@ -5,6 +5,8 @@ import vm from 'node:vm';
 import zlib from 'node:zlib';
 import { Client, PW, UA, addSite, assert, bare, mockApi, serve, start, tmp, until } from './helper.mjs';
 import { seedDemo } from '../src/demo.mjs';
+import { classify } from '../src/channel.mjs';
+import { dayKey, dayStart } from '../src/util.mjs';
 
 const view = (o = {}) => ({ s: 'site1', t: 'v', i: 'p1', u: 'https://shop.example/a?utm_source=chatgpt.com', r: '', n: '页面 A', w: '1920x1080', l: 'zh-CN', z: 'Asia/Shanghai', ...o });
 
@@ -49,6 +51,40 @@ test('网页上报：写入报表，拒绝爬虫、其他域名、请勿跟踪�
   let s = 0; for (let i = 0; i < 160; i++) s = (await a.c.send(view({ i: 'z' + i }))).status; assert.equal(s, 429); // 单个访客的上报上限
 });
 
+test('AI 引荐按平台和落地页汇总，后续浏览、其他日期和站点各自隔离', async t => {
+  const a = await serve(t, { opt: { keepQuery: ['id'] } });
+  addSite(a, { pid: 'site2', domain: 'other.example' });
+  const site = a.engine.byPid.get('site1'), noon = dayStart(dayKey(Date.now(), site.tz), site.tz) - 12 * 36e5;
+  const visit = (n, path, title, ref = 'https://chat.deepseek.com/', ts = noon, s = site) =>
+    a.engine.view(s, { ts, ip: '203.0.113.' + n, ua: UA.chrome, path, title, env: () => classify({ ref, domains: s.domains }) });
+  visit(1, '/guide?id=5&utm_source=deepseek', '指南');
+  visit(1, '/next', '第二页', '', noon + 1000);
+  visit(2, '/guide?id=5', '指南');
+  visit(3, '/guide?id=5', '指南', 'https://chatgpt.com/');
+  visit(4, '/earlier', '前天', undefined, noon - 864e5);
+  visit(5, '/guide?id=5', '另一站标题', undefined, noon, a.engine.byPid.get('site2'));
+  for (let i = 0; i < 10; i++) visit(i + 10, '/p' + i, '');
+  a.engine.flush();
+  const q = 'site=site1&r=yesterday', get = (platform, page = 1) => a.c.ok(`r/referralPages?${q}&platform=${platform}&page=${page}`);
+  const report = await a.c.ok('r/referrals?' + q), deep = report.platforms.find(r => r.id === 'deepseek');
+  assert.deepEqual([deep.visits, deep.pv], [12, 13]);
+  assert.ok(report.landing.some(p => p.path === '其他页面'));
+  const first = await get('deepseek'), last = await get('deepseek', 2), rows = [...first.rows, ...last.rows];
+  assert.deepEqual([first.pages, first.rows.length, last.rows.length], [2, 10, 1]);
+  assert.deepEqual([first.visits, last.visits], [deep.visits, deep.visits]);
+  assert.deepEqual(first.rows[0], { path: '/guide?id=5', title: '指南', visits: 2 });
+  assert.equal(rows.reduce((n, r) => n + r.visits, 0), deep.visits);
+  assert.deepEqual(rows.slice(1).map(r => r.path).sort(), Array.from({ length: 10 }, (_, i) => '/p' + i));
+  assert.deepEqual((await get('openai')).rows, [{ path: '/guide?id=5', title: '指南', visits: 1 }]);
+  assert.deepEqual((await get('anthropic')).rows, []);
+  assert.equal((await a.c.api('r/referralPages?' + q + '&platform=openai&page=-1')).status, 400);
+  assert.equal((await a.c.api('r/referralPages?' + q + '&platform=openai&page=2')).status, 400);
+  await a.c.ok('sites/site1', 'PUT', { share: true });
+  const { share } = await a.c.ok('sites/site1');
+  const shared = await new Client(a.port).ok(`r/referralPages?share=${share}&site=site2&r=yesterday&platform=deepseek`);
+  assert.deepEqual(shared, first);
+});
+
 test('报表缓存：未变化返回 304，新数据写入后更新', async t => {
   const a = await serve(t), g = e => a.c.raw('/api/r/overview?site=site1&r=today', { headers: e ? { 'if-none-match': e } : {} }), r = await g(), e = r.headers.get('etag'); assert.equal((await g(e)).status, 304); await a.c.send(view()); await until(async () => (await g(e)).status === 200);
 });
@@ -81,6 +117,6 @@ test('前后端契约：原型用到的字段，真实接口全部提供', async
   const a = await start({ dir, port: 0, host: '127.0.0.1', password: '', publicUrl: 'https://stats.example.com', allowPrivate: true, offline: true, flushMs: 60 }); t.after(() => a.close()); await a.auth.setPassword(PW); const c = new Client(a.port), mock = mockApi(); await c.ok('login', 'POST', { password: PW }); const out = [];
   let vid; for (const r of (await c.ok('r/visits?site=demo&r=7d')).rows) if ((await c.ok('r/visit?site=demo&id=' + (vid = r.id))).timeline.some(x => x.props)) break;
   const bot = (await c.ok('r/crawlers?site=demo&r=7d')).bots[0].id;
-  for (const p of ['me', 'sites', 'sites/summary', 'sites/demo', 'sites/demo/install', 'system', 'bots', 'account', 'audit?site=demo', ...['live', 'overview', 'realtime', 'sources', 'pages', 'audience', 'goals', 'retention', 'visits', 'crawlers', 'crawled', 'referrals', 'hits'].map(n => `r/${n}?site=demo&r=7d`), 'r/page?site=demo&r=7d&path=/contact', `r/bot?site=demo&r=7d&bot=${bot}`, `r/visit?site=demo&id=${vid}`, 'r/options?site=demo&r=7d&dim=page']) diff(await mock(p), await c.ok(p), p.split('?')[0], out);
+  for (const p of ['me', 'sites', 'sites/summary', 'sites/demo', 'sites/demo/install', 'system', 'bots', 'account', 'audit?site=demo', ...['live', 'overview', 'realtime', 'sources', 'pages', 'audience', 'goals', 'retention', 'visits', 'crawlers', 'crawled', 'referrals', 'hits'].map(n => `r/${n}?site=demo&r=7d`), 'r/referralPages?site=demo&r=7d&platform=openai', 'r/page?site=demo&r=7d&path=/contact', `r/bot?site=demo&r=7d&bot=${bot}`, `r/visit?site=demo&id=${vid}`, 'r/options?site=demo&r=7d&dim=page']) diff(await mock(p), await c.ok(p), p.split('?')[0], out);
   assert.deepEqual(out, []);
 });

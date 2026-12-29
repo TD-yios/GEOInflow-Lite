@@ -277,6 +277,20 @@ export class Report {
     const others = new Map(); for (const l of land) if (!T.has(l.path)) others.set(l.plat, (others.get(l.plat) || 0) + l.n); if (others.size) { L.push({ path: '其他页面', title: '其他页面' }); for (const [k, v] of others) links.push({ from: this.S(k), to: '其他页面', value: v }); }
     return { kpi: { visits: kv(ai.visits, P.stop ? p.tot.aiv : aip.visits), share: kv(div(ai.visits, all), div(aip.visits, pa)), bounce: kv(a.bounce, q.bounce), eng: kv(a.eng, q.eng), conv: kv(a.conv, q.conv) }, series: { labels: R.labels, full: R.full, visits: this.fill(h.rows, R, 0, r => r.aiv), prev: this.cmpH ? this.fill(p.rows, P, 0, r => r.aiv) : null }, compare: { ai: a, rest: m(rest) }, platforms: plats, landing: L, links };
   }
+  referralPages() {
+    const { R, q } = this, platform = q.get('platform'), page = Number(q.get('page') ?? 1), size = 10;
+    if (!platform || page < 1 || !Number.isSafeInteger(page) || !Number.isSafeInteger(page * size)) throw Object.assign(new Error('请指定平台和有效页码'), { status: 400 });
+    // 每次 AI 引荐只在 d_land 记一次入口。直接按平台取分页，包含流向图合并的长尾页面。
+    const rows = this.s.all(`SELECT path, sum(visits) AS n, count(*) OVER () AS total, sum(sum(visits)) OVER () AS visits
+      FROM d_land WHERE site=? AND day BETWEEN ? AND ? AND plat=?
+      GROUP BY path ORDER BY n DESC, path LIMIT ? OFFSET ?`,
+      this.site.id, R.from, R.to, this.s.find(platform), size, (page - 1) * size);
+    if (page > 1 && !rows.length) throw Object.assign(new Error('页码超出落地页范围'), { status: 400 });
+    return {
+      visits: rows[0]?.visits || 0, pages: Math.ceil((rows[0]?.total || 0) / size),
+      rows: rows.map(r => ({ path: this.S(r.path), title: this.title(r.path), visits: r.n }))
+    };
+  }
   hits() {
     if (!this.connected()) return { connected: false }; const { R, q } = this, a = Math.max(R.t0, this.hot), id = this.site.id, w = [], args = [], [bt, bi] = (q.get('before') || '').split('-').map(Number); if (q.get('bot')) { w.push('bot=?'); args.push(+q.get('bot')); } if (/^[2-5]$/.test(q.get('st') || '')) { w.push('st>=? AND st<?'); args.push(+q.get('st') * 100, +q.get('st') * 100 + 100); } if (q.get('q')) { w.push('path IN (SELECT id FROM dict WHERE instr(lower(s),lower(?))>0)'); args.push(q.get('q')); } if (bt) { w.push('(ts<? OR (ts=? AND id<?))'); args.push(bt, bt, bi || 0); }
     const rows = this.s.all(`SELECT * FROM ${this.s.src('hit', a, R.t1)} WHERE site=? AND ts>=? AND ts<? ${w.length ? 'AND ' + w.join(' AND ') : ''} ORDER BY ts DESC,id DESC LIMIT 101`, id, a, R.t1, ...args), more = rows.length > 100; if (more) rows.pop(); const l = rows.at(-1);
@@ -292,5 +306,5 @@ const FCOL = { page: 'path', entry: 'entry', channel: 'ch', source: '(src>>3)', 
 const DCOL = { channel: 'ch', source: 'src', usrc: 'usrc', umed: 'umed', campaign: 'ucmp', country: 'country', region: 'region', city: 'city', browser: 'br', os: 'os', device: 'dev', screen: 'scr', lang: 'lang' };
 /** 支持筛选的报表；其余报表的部分数字无法按访问筛选，忽略筛选以免口径混用 */
 export const FILTERED = new Set(['overview', 'sources', 'pages', 'audience', 'visits']);
-export const REPORTS = ['overview', 'page', 'sources', 'pages', 'audience', 'goals', 'retention', 'visits', 'visit', 'options', 'crawlers', 'bot', 'crawled', 'referrals', 'hits', 'summary', 'auditStats'];
+export const REPORTS = ['overview', 'page', 'sources', 'pages', 'audience', 'goals', 'retention', 'visits', 'visit', 'options', 'crawlers', 'bot', 'crawled', 'referrals', 'referralPages', 'hits', 'summary', 'auditStats'];
 export { isoDay };

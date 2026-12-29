@@ -65,7 +65,7 @@ test('增量汇总与用明细重算的结果逐行一致；所有报表在各�
 
   const site = a.engine.byPid.get('demo'), bad = [];
   for (const f of ['', 'f=channel~is~ai', 'f=page~is~/contact', 'f=region~is~浙江&f=device~not~手机', "f=source~has~' OR 1=1 --"]) for (const r of ['today', 'yesterday', '7d', '30d', '12m', 'custom&from=2026-99-99&to=x']) for (const n of REPORTS) {
-    try { const j = JSON.stringify(new Report(a.store, a.catalog, site, new URLSearchParams(`r=${r}&${f}${n === 'page' ? '&path=/contact' : n === 'bot' ? '&bot=55' : n === 'options' ? '&dim=source' : n === 'visit' ? '&id=1-1' : ''}`))[n]()); if (/NaN|Infinity/.test(j)) bad.push([n, r, f, 'NaN']); } catch (e) { if (!e.status) bad.push([n, r, f, e.message]); }
+    try { const j = JSON.stringify(new Report(a.store, a.catalog, site, new URLSearchParams(`r=${r}&${f}${n === 'page' ? '&path=/contact' : n === 'bot' ? '&bot=55' : n === 'referralPages' ? '&platform=openai' : n === 'options' ? '&dim=source' : n === 'visit' ? '&id=1-1' : ''}`))[n]()); if (/NaN|Infinity/.test(j)) bad.push([n, r, f, 'NaN']); } catch (e) { if (!e.status) bad.push([n, r, f, e.message]); }
   }
   assert.deepEqual(bad, []);
   // 分组之和等于总数

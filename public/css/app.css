@@ -257,6 +257,27 @@ td.path span { font-size: 12.5px; color: var(--ink-3); display: block; overflow:
 td.page-url span, td.page-url b { white-space: normal; overflow-wrap: anywhere; }
 .page-visit { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; white-space: nowrap; }
 .page-visit:active { transform: scale(.97); }
+.row-toggle { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 44px; min-height: 32px; margin: -6px 0; color: var(--ai); font-weight: 600; vertical-align: middle; }
+.row-toggle:hover { text-decoration: underline; }
+.row-toggle:active, .referral-link:active { transform: scale(.98); }
+.row-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.tw:has(.row-toggle) { container-type: inline-size; }
+.tw:has(.row-toggle) tr.hov td { white-space: nowrap; }
+tr:has(.row-toggle[aria-expanded="true"]) { background: var(--ai-wash); }
+tr.row-detail > td { padding: 0; background: var(--sunken); white-space: normal; }
+/* 宽表横向滚动时，展开内容保持在可见范围内。 */
+.referral-pages { position: sticky; left: 0; width: 100cqi; padding: 0 20px 0 40px; }
+.referral-head, .referral-pages li, .referral-status { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; }
+.referral-head { font-size: 12.5px; color: var(--ink-2); }
+.referral-pages li { border-top: 1px solid var(--line); }
+.referral-pages .num, .referral-status button { flex: none; }
+.referral-pages .pager { padding: 8px 0 12px; }
+.referral-pages[aria-busy] .pager { opacity: .6; cursor: progress; }
+.referral-link { display: block; overflow-wrap: anywhere; }
+.referral-link b { font-weight: 500; color: var(--ai); }
+.referral-link svg { display: inline-block; vertical-align: -1px; margin-left: 5px; }
+.referral-link span { display: block; font-size: 12.5px; color: var(--ink-2); }
+.referral-link:hover { text-decoration: underline; }
 .mini { height: 6px; border-radius: 3px; display: flex; gap: 2px; overflow: hidden; min-width: 90px; }
 .mini > i { display: block; height: 100%; }
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 0 0; font-size: 13px; color: var(--ink-2); }
@@ -468,6 +489,7 @@ button.geo-tile:hover, button.geo-tile:focus-visible { outline: 2px solid var(--
   .kpi .v { font-size: 23px; }
   .cell { padding: 16px; } .tw { margin: 0 -16px -16px; }
   th:first-child, td:first-child { padding-left: 16px; }
+  .referral-pages { padding: 0 16px; }
   .top h1 { font-size: 17px; }
   .top .row { gap: 6px; }
   .top .btn { padding-inline: 6px; gap: 4px; }
