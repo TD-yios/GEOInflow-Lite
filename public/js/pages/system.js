@@ -30,6 +30,19 @@
   };
 
   /* —— 站点列表 —— */
+  const largeChange = new Intl.NumberFormat('zh-CN', { style: 'percent', notation: 'compact', maximumSignificantDigits: 3 });
+  function siteChange(value, before) {
+    if (value == null || before == null) return null;
+    if (value === before) return h('span', { class: 'delta', title: '与上期持平' }, '0%');
+    const up = value > before, direction = up ? '上涨' : '下降';
+    const rate = before === 0 ? null : Math.abs(value - before) / before;
+    const percent = rate == null ? '新增' : F.pct(rate, rate >= 10 ? 0 : 1);
+    const compact = rate != null && Math.round(rate * 100) >= 10000;
+    const title = rate == null ? '上期为 0，本期新增' : '比上期' + direction + percent;
+    return h('span', { class: 'delta ' + (up ? 'good' : 'bad') + (compact ? ' compact' : ''), title },
+      icon(up ? 'arrowUp' : 'arrowDown', compact ? 10 : 12, direction), compact ? largeChange.format(rate) : percent);
+  }
+
   function siteSheet(sites) {
     const size = 10, pages = Math.ceil(sites.length / size);
     const metrics = [['uv', '访客'], ['pv', '浏览量', 'opt'], ['ai', 'AI 抓取'], ['aiRef', 'AI 引荐', 'opt']];
@@ -50,10 +63,11 @@
       return h('div', { class: 'site-period r' }, h('span', { class: 'sr' }, period.name),
         metrics.map(([key, label, cls]) => {
           const value = current?.[key], before = previous?.[key];
-          return h('span', { class: cls }, h('span', { class: 'sr' }, label),
+          return h('span', { class: 'site-metric' + (cls ? ' ' + cls : '') }, h('span', { class: 'sr' }, label),
             h('b', { title: period.name + label + ' ' + F.int(value) }, F.n(value)),
             h('span', { class: 'sr' }, period.previous),
-            h('span', { class: 'site-previous faint', title: period.previous + label + ' ' + (before == null ? '数据不完整' : F.int(before)) }, F.n(before)));
+            h('span', { class: 'site-previous faint', title: period.previous + label + ' ' + (before == null ? '数据不完整' : F.int(before)) }, F.n(before)),
+            siteChange(value, before));
         }));
     }
     const head = h('div', { class: 'site-head site-columns' },

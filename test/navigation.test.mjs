@@ -55,7 +55,9 @@ function dashboard() {
 async function homeList() {
   const { GI, env } = dashboard(), root = env.document.getElementById();
   env.history = { replaceState(state) { this.state = state; } };
-  Object.assign(GI, { C: { sparkFlow: () => null }, F: { int: String, n: v => v == null ? '–' : String(v) } });
+  const ui = { window: {}, document: { addEventListener() {} } };
+  vm.runInNewContext(fs.readFileSync(new URL('../public/js/ui.js', import.meta.url), 'utf8'), ui);
+  Object.assign(GI, { C: { sparkFlow: () => null }, F: ui.window.GI.F });
   vm.runInNewContext(fs.readFileSync(new URL('../public/js/pages/system.js', import.meta.url), 'utf8'), env);
   const sites = Array.from({ length: 11 }, (_, i) => ({
     pid: 's' + i, name: '站点' + i, today: { uv: i, pv: 15, ai: 6, aiRef: 0 }, uv: 20 + i, pv: 40, ai: 30, aiRef: 2,
@@ -101,6 +103,23 @@ test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部�
   await GI.sitesPage(root);
   assert.equal(root.querySelector('.site-pager'), null);
   assert.equal(root.querySelector('.site-rows').children.length, 10);
+});
+
+test('首页分别对比今日和近 7 天的各项指标，区分涨跌、持平、零基数和数据缺失', async () => {
+  const { GI, root, sites, periods } = await homeList();
+  Object.assign(sites[0], {
+    today: { uv: 10, pv: 6, ai: 5, aiRef: 0 }, uv: 9, pv: 10001, ai: 0, aiRef: 2,
+    prev: { today: { uv: 8, pv: 9, ai: null, aiRef: 3 }, uv: 9, pv: 10000, ai: 0, aiRef: 0 }
+  });
+  await GI.sitesPage(root);
+  const changes = periods(root.querySelector('.site-row')).map(group => group.children.flat().slice(1).map(metric => {
+    const d = metric.querySelector('.delta');
+    return d ? [d.className, d.children[0]?.tag, d.children.at(-1)] : null;
+  }));
+  assert.deepEqual(changes, [
+    [['delta good', 'arrowUp', '25%'], ['delta bad', 'arrowDown', '33.3%'], null, ['delta bad', 'arrowDown', '100%']],
+    [['delta', undefined, '0%'], ['delta good', 'arrowUp', '<0.1%'], ['delta', undefined, '0%'], ['delta good', 'arrowUp', '新增']]
+  ]);
 });
 
 test('首页指标按全部站点降序、升序、恢复 ID，同值保持手动顺序且不写入账号', async () => {
